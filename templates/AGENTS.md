@@ -73,6 +73,7 @@
 - 过场视频播放骨架 `scripts/cutscene/cutscene_player.gd`（`class_name CutscenePlayer`）由平台注入：调用 `play("res://assets/<role>/<role>.mp4")` 播放过场，播完或 `skip()` 时发出 `finished` 信号，由场景切换逻辑接管；只调用不改。
 - Android 真机部署（开启串口/云隧道时）依赖原生桥接 AAR：`addons/game_arena_bridge/` 中的 AAR 只能由 `arena.aar_fetch` 按工程 Godot 版本从云端拉取装配（平台托管文件，禁止手改或替换为自备 AAR）。未装配时 Android 包只有 GDScript 桩、没有原生串口通道，只能当虚拟下位机调试包，不能当真机台交付包。
 - 本地串口与云端 MQTT 是独立通道、互不依赖：Godot 与 MCU 的控制协议只走本地串口（发送 `GameArenaSerial.send_frame`，接收 `bytes_received` 原始字节后自行按协议拆帧校验；结构化 `frame_received` 仅虚拟下位机路径）；云端 MQTT 业务下行走 `bypass_received`，只承载云端指令/上报，不得用来替代 MCU 控制协议。透传例外：MCU 上行经云 UART 通道上行云端，云端 UART 下行由桥接直写串口到 MCU（串口未开时排队补发）；透传需两侧就绪，本地控制与云业务下行互不依赖。
+- MCU 协议定位：帧格式、命令字与校验由硬件/固件团队下发（规格 protocol 为准）；游戏侧本职是实现协议接入层（`bytes_received` 拆帧验长度与校验、越界帧丢弃记日志，发送统一走 `send_frame`）并按游戏逻辑把协议事件映射为游戏行为（映射写在游戏业务脚本，接入层不写玩法逻辑）；协议不明确时先向用户索取样例帧确认，不猜测帧结构上线。
 - 平台注入的骨架文件只读，需要扩展时新建脚本调用它们，不直接改写。
 
 ## 6. 街机必备内容
