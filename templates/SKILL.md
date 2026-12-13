@@ -110,6 +110,7 @@ description: 在本地 Godot 工程中开发真实机台街机游戏：先拉取
 - 试玩不要让用户去开 Godot 编辑器导入工程：先 `arena.build` 构建本机目标（`targets=["windows"]`/`["macos"]`/`["linux"]` 按当前系统选），再 `arena.preview` 默认拉起本机可运行版本（返回 pid 与产物路径），结束用 `arena.preview_stop` 回收；浏览器 Web 试玩才用 `mode="web"`（需先 build web 目标）。
 - 构建用 `arena.build`；Android 需 keystore 环境变量已配好，缺失时按 `check`/构建错误里的指引设置，不要把口令写进 `export_presets.cfg`。
 - keystore 是你（客户）的资产，丢失就无法覆盖升级同一 APK：生成后立刻备份到密码管理器。
+- 发布前人工闸门：签名三变量与 keystore 备份、正式包名与版本号、构建工具链安装、平台凭据——凡需用户录入/确认的，停下提示用户（明示缺什么、等谁录入），录入完成后才继续；不代录入、不落盘口令、不以默认占位值出包（细则见工程根 AGENTS.md §12）。
 
 ## 5. 每轮变更后的代码审查（强制）
 
