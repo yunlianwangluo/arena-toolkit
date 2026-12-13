@@ -96,6 +96,54 @@ func TestLocalCheckLayoutViolation(t *testing.T) {
 	}
 }
 
+func TestLocalCheckLayoutSubdirGrouping(t *testing.T) {
+	write := func(t *testing.T, root, rel string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("extends Node\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// ① 同一目录直下超过 8 个用户脚本：未二级分夹判负并给出定位。
+	root := writeMinimalProject(t)
+	for i := 0; i < 9; i++ {
+		write(t, root, "scripts/game/file_"+string(rune('a'+i))+".gd")
+	}
+	runner := localcheck.New(testfake.Godot(t))
+	c := checkByID(runner.Run(context.Background(), root), "project_layout")
+	if c.Passed || !strings.Contains(c.Detail, "scripts/game") || !strings.Contains(c.Detail, "超过上限 8") {
+		t.Fatalf("expected count violation for scripts/game, got %+v", c)
+	}
+
+	// ② UI 与非 UI 混放同一目录判负。
+	root = writeMinimalProject(t)
+	write(t, root, "scripts/game/hud.gd")
+	write(t, root, "scripts/game/player.gd")
+	c = checkByID(runner.Run(context.Background(), root), "project_layout")
+	if c.Passed || !strings.Contains(c.Detail, "混放 UI 与非 UI") {
+		t.Fatalf("expected UI mixing violation, got %+v", c)
+	}
+
+	// 合规形态：二级职责分夹后同一目录内职责单一，不误报。
+	root = writeMinimalProject(t)
+	write(t, root, "scripts/game/gameplay/player.gd")
+	write(t, root, "scripts/game/gameplay/hazard.gd")
+	write(t, root, "scripts/game/ui/hud.gd")
+	write(t, root, "scripts/game/ui/main_menu.gd")
+	write(t, root, "scripts/game/core/game_config.gd")
+	write(t, root, "scripts/game/data/high_score.gd")
+	write(t, root, "scripts/game/presentation/background.gd")
+	write(t, root, "scripts/game/presentation/camera_follow.gd")
+	c = checkByID(runner.Run(context.Background(), root), "project_layout")
+	if !c.Passed {
+		t.Fatalf("expected layout pass for grouped dirs, got %+v", c)
+	}
+}
+
 func TestLocalCheckScriptErrorAndMissingScene(t *testing.T) {
 	root := writeMinimalProject(t)
 	t.Setenv("FAKE_GODOT_SCRIPT_ERROR", "1")

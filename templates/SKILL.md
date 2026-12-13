@@ -22,13 +22,18 @@ description: 在本地 Godot 工程中开发真实机台街机游戏：先拉取
 │   ├── main.tscn              # 入口场景（唯一允许放在 scenes/ 根下的场景）
 │   ├── game/                  # 例：game/game.tscn、game/hud.tscn
 │   └── ui/                    # 例：ui/menu.tscn、ui/result.tscn
-├── scripts/                   # 脚本，按职责分子目录
+├── scripts/                   # 脚本，按职责分子目录（两级：粗分类 + 职责细夹）
 │   ├── serial_bridge.gd       # 平台注入骨架（只读，允许在根下）
 │   ├── virtual_mcu.gd         # 平台注入骨架（只读）
 │   ├── cloud_tunnel.gd        # 平台注入骨架（只读）
 │   ├── serial_config.json     # 平台生成配置（只读）
 │   ├── cloud_tunnel_config.json
-│   ├── game/                  # 例：game/score.gd、game/state_machine.gd
+│   ├── game/                  # 一级粗分类；直下只放少量入口文件，内部按职责再分二级夹
+│   │   ├── core/              # 基础：core/game_config.gd、core/perspective.gd、core/game_session.gd
+│   │   ├── gameplay/          # 玩法：gameplay/player.gd、gameplay/hazard.gd、gameplay/game_scene.gd
+│   │   ├── presentation/      # 表现：presentation/background.gd、presentation/camera_follow.gd
+│   │   ├── ui/                # 界面：ui/hud.gd、ui/main_menu.gd、ui/admin_panel.gd
+│   │   └── data/              # 数据：data/high_score.gd、data/settings_store.gd、data/score_reporter.gd
 │   └── hardware/              # 例：hardware/coin.gd、hardware/protocol.gd
 ├── assets/                    # 平台投递素材，只读；按 role 分子目录
 │   ├── manifest.json          # 素材清单（唯一允许放在 assets/ 根下的文件）
@@ -43,6 +48,7 @@ description: 在本地 Godot 工程中开发真实机台街机游戏：先拉取
 - `scripts/`、`scenes/`、`assets/` 三个目录必须存在，缺一即判负；不得在根目录或自建平级目录里另起一套。
 - **这三个目录内部也必须分门别类**：除平台受管文件（`scripts/` 下的骨架与 `*_config.json`、`scenes/main.tscn`、`assets/manifest.json`）外，用户新增文件一律放进按职责/角色命名的子目录，禁止直接堆在 `scripts/`、`scenes/`、`assets/` 根下。
 - 子目录按职责命名（`game/`、`ui/`、`hardware/`、`character/`、`bgm/` 等），同一类文件只放一处；不建空目录，不建 `misc/`、`temp/`、`new/` 这类无意义目录。
+- **一级子目录内部必须按职责再分夹（二级分夹）**：`scripts/game/` 这类一级夹只是粗分类平面，把玩法实体（player/hazard）、界面（hud/menu/panel）、数据（score/store/settings）、表现（background/camera/audio）、基础（config/session/diagnostics）全平铺在一层即视为杂物间，必须再按职责建二级子夹分开（规范夹名：`core/` 基础、`gameplay/` 玩法、`presentation/` 表现层、`ui/` 界面、`data/` 数据持久化与上报、`hardware/` 硬件；同一职责只建一处夹，禁止 `view/` 与 `presentation/` 这类同义双夹）。判定标准，满足任一即必须分夹：①同一目录直下的用户脚本（`.gd`，不含平台受管文件）超过 8 个；②同一目录内同时存在 UI 类文件（文件名含 hud/menu/panel/screen/result/dialog/popup/toast/loading）与非 UI 文件；③新增文件的职责与该目录现有文件明显不同类。场景适用同一标准（`scenes/game/`、`scenes/ui/` 先分开，单个一级夹直下 `.tscn` 超过 8 个同样按玩法/界面再分）。`arena.check` 的 `project_layout` 项会按①②逐条校验并给出定位，不合规直接判负、构建前必须修好。
 - 脚本按职责拆文件（输入、计分、结算、硬件各管一摊），单文件超过约 300 行必须评估拆分；禁止一个 `main.gd` 包打天下。
 
 ## 0. 接入前置：先申请 API Key
