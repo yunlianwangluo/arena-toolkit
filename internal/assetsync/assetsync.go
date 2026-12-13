@@ -691,6 +691,8 @@ func inferCategory(filename string) (category, assetType string) {
 		return "audio", "audio"
 	case ".json":
 		return "data", "data"
+	case ".mp4", ".webm", ".mov":
+		return "art", "video"
 	case ".png", ".jpg", ".jpeg", ".webp":
 		return "art", "image"
 	default:

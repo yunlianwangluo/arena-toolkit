@@ -93,6 +93,10 @@ func Write(opts Options) (Result, error) {
 			return Result{}, apierr.Wrap(err, apierr.CodeUnavailable, "write template "+pairs[1]+" failed")
 		}
 	}
+	// 过场视频播放骨架：VideoStreamPlayer 封装，供过场/片头/转场直接调用。
+	if err := writeTemplate("cutscene_player.gd", "scripts/cutscene/cutscene_player.gd"); err != nil {
+		return Result{}, apierr.Wrap(err, apierr.CodeUnavailable, "write cutscene_player.gd failed")
+	}
 	if opts.LocalSerial {
 		for _, pairs := range [][2]string{
 			{"serial_bridge.gd", "scripts/serial_bridge.gd"},

@@ -25,6 +25,7 @@ func TestWriteScaffold(t *testing.T) {
 	for _, rel := range []string{
 		"project.godot", "scenes/main.tscn", "AGENTS.md", "SKILL.md", "export_presets.cfg",
 		"scripts/serial_bridge.gd", "scripts/virtual_mcu.gd", "scripts/cloud_tunnel.gd",
+		"scripts/cutscene/cutscene_player.gd",
 		"scripts/serial_config.json", "scripts/cloud_tunnel_config.json",
 		".game-arena/spec.json", ".game-arena/resources.json",
 		".game-arena/platform-manifest.json", ".gitignore",
