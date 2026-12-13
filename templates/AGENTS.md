@@ -70,6 +70,7 @@
   - 初始化失败只记录并降级到虚拟下位机，不得崩溃。
   - 虚拟下位机桩按协议帧收发，供无硬件时联调；无硬件时调用 `GameArenaSerial.simulate_coin()` / `simulate_button()` 触发输入。
 - `modules.cloud_tunnel` 为 true 时，平台已注入 `scripts/cloud_tunnel.gd` 并注册为 autoload `GameArenaCloudTunnel`：云端下行由平台桥接层直接转发到 MCU，游戏侧只订阅旁路信号。
+- 服务器地址初始化确认：涉及实时联网（云隧道）或 OTA 的项目，`arena.init` 时必须先向用户确认自有服务器地址（如 MQTT 域名 `mqttx.<用户域名>`，二级域名由用户部署脚本自带默认值或用户自行调整）再落 `cloud_tunnel_config.json`。脚手架默认的平台服务器地址只供普通开发联调——若直接用它交付，设备会进入平台后台、数据与控制面不归用户所有，不符合用户预期；正式交付/部署前必须替换为用户自有服务器地址并经用户确认。普通开发、不涉及联网/OTA 的项目直接沿用默认继续即可，不打扰用户。
 - 过场视频播放骨架 `scripts/cutscene/cutscene_player.gd`（`class_name CutscenePlayer`）由平台注入：调用 `play("res://assets/<role>/<role>.mp4")` 播放过场，播完或 `skip()` 时发出 `finished` 信号，由场景切换逻辑接管；只调用不改。
 - Android 真机部署（开启串口/云隧道时）依赖原生桥接 AAR：`addons/game_arena_bridge/` 中的 AAR 只能由 `arena.aar_fetch` 按工程 Godot 版本从云端拉取装配（平台托管文件，禁止手改或替换为自备 AAR）。未装配时 Android 包只有 GDScript 桩、没有原生串口通道，只能当虚拟下位机调试包，不能当真机台交付包。
 - 本地串口与云端 MQTT 是独立通道、互不依赖：Godot 与 MCU 的控制协议只走本地串口（发送 `GameArenaSerial.send_frame`，接收 `bytes_received` 原始字节后自行按协议拆帧校验；结构化 `frame_received` 仅虚拟下位机路径）；云端 MQTT 业务下行走 `bypass_received`，只承载云端指令/上报，不得用来替代 MCU 控制协议。透传例外：MCU 上行经云 UART 通道上行云端，云端 UART 下行由桥接直写串口到 MCU（串口未开时排队补发）；透传需两侧就绪，本地控制与云业务下行互不依赖。
