@@ -1,0 +1,5 @@
+[config]
+
+name="GameArenaBridge"
+binary_type="local"
+binary="game_arena_bridge-release.aar"

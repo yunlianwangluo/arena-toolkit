@@ -1,0 +1,144 @@
+package mcpserver
+
+// toolDefinitions 返回 MCP tools/list 定义（schema v1 §2 冻结工具面）。
+func toolDefinitions() []map[string]any {
+	obj := func(props map[string]any, required ...string) map[string]any {
+		schema := map[string]any{"type": "object", "properties": props}
+		if len(required) > 0 {
+			schema["required"] = required
+		}
+		return schema
+	}
+	str := map[string]any{"type": "string"}
+	strList := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	projectRoot := map[string]any{"type": "string", "description": "本地工程根目录（缺省为 MCP Server 工作目录）"}
+	projectID := map[string]any{"type": "string", "description": "云端项目 id（缺省取 .game-arena/sync-state.json）"}
+
+	return []map[string]any{
+		{
+			"name":        "arena.rules",
+			"description": "拉取平台规则束（模板/槽位/范围/角色/验收派生）并写入本地 24 小时缓存。先拉规则再填规格。",
+			"inputSchema": obj(map[string]any{"refresh": map[string]any{"type": "boolean"}, "project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.init",
+			"description": "初始化本地 Godot 工程脚手架（规范文件、骨架、导出预设、git），并登记云端项目取 project_id（离线时本地先行）。",
+			"inputSchema": obj(map[string]any{
+				"project_id": projectID, "name": str, "template": str, "project_root": projectRoot,
+				"local_serial": map[string]any{"type": "boolean"}, "cloud_tunnel": map[string]any{"type": "boolean"},
+			}),
+		},
+		{
+			"name":        "arena.spec_get",
+			"description": "拉取云端已确认规格书落盘 .game-arena/spec.json。",
+			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.spec_push",
+			"description": "推送本地 spec.json 同步上云（哈希乐观并发，冲突返回云端版本/哈希）。",
+			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.resources_derive",
+			"description": "按已确认规格与规则束在本地派生资源表基线并落盘（离线可用，吃 24h 规则缓存）。",
+			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.resources_get",
+			"description": "拉取云端资源表落盘 .game-arena/resources.json。",
+			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.resources_push",
+			"description": "推送本地 resources.json（按 role upsert，哈希并发）。",
+			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.assets_generate",
+			"description": "通道 A 云生成素材。资产平台共 9 项能力：text_to_image/image_to_image（生图）、text_to_video/image_to_animation（生视频）、animation_to_sprite（视频转 sprite，平台处理不扣 tokens）、image_to_model（3D 模型）、image_cutout（抠图，平台处理不扣 tokens）、text_to_music（BGM）、text_to_speech（语音）。⭐角色动作标准链路：角色图 --image_to_animation→ 动作视频 --animation_to_sprite→ sprite 序列，每个动作（待机/行走/攻击/受击）各走一遍，只生成静态图不算完成动作；特效同理（text_to_video→animation_to_sprite）。提示词须满足风格一致性三要素：用户定义风格、游戏视角、场景特定要求（见 SKILL §2）；后处理输入资产须先经 arena.assets_upload 上传拿到 asset_id。长任务：立即返回 job_id，用 arena.jobs_status 轮询。",
+			"inputSchema": obj(map[string]any{
+				"project_id": projectID, "project_root": projectRoot, "capability": map[string]any{"type": "string", "enum": []string{"text_to_image", "image_to_image", "text_to_video", "image_to_animation", "animation_to_sprite", "image_to_model", "image_cutout", "text_to_music", "text_to_speech"}},
+				"input": map[string]any{"type": "object"}, "provider": str, "model": str,
+				"timeout_minutes": map[string]any{"type": "integer"},
+			}, "capability", "input"),
+		},
+		{
+			"name":        "arena.assets_status",
+			"description": "查询 assets_generate 的本地 job 状态（同 arena.jobs_status）。",
+			"inputSchema": obj(map[string]any{"job_id": str, "project_root": projectRoot}, "job_id"),
+		},
+		{
+			"name":        "arena.assets_pull",
+			"description": "拉取已确认云端素材进 assets/<role>/ 并刷新 assets/manifest.json。注意：云端素材仅保留 3 天，生成后应立即拉取到本地备份，过期可能丢失。",
+			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.assets_push",
+			"description": "登记通道 B 本地素材到 assets/（只登记元数据+哈希，本体留本地）；filename 用 assets/ 下的子目录相对路径（如 character/hero.png），音效须带 license。",
+			"inputSchema": obj(map[string]any{
+				"project_id": projectID, "project_root": projectRoot,
+				"items": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+			}, "items"),
+		},
+		{
+			"name":        "arena.assets_upload",
+			"description": "把本地素材文件字节上传到后台成为正式资产并返回 asset_id（经网关授权直传后确认生效）；供 image_to_image/animation_to_sprite/image_cutout 等后处理按 asset_id 引用。与 assets_push 区别：push 只登记元数据、本体不上传。",
+			"inputSchema": obj(map[string]any{
+				"project_root": projectRoot, "path": str, "name": str, "type": str,
+			}, "path"),
+		},
+		{
+			"name":        "arena.assets_sfx_find",
+			"description": "返回短音效联网选型指引（用途+风格+时长、CC0 优先、登记字段清单）；平台不做搜索代理。",
+			"inputSchema": obj(map[string]any{
+				"purpose": str, "style": str, "max_seconds": map[string]any{"type": "integer"},
+			}),
+		},
+		{
+			"name":        "arena.check",
+			"description": "本地机器验收（五项+四项一致性，JSON 输出）。含工程目录结构强制：脚本必须放 scripts/、场景放 scenes/、素材放 assets/，根目录堆 .gd/.tscn/素材文件直接判负。长任务：返回 job_id，轮询 arena.jobs_status 看 checks。",
+			"inputSchema": obj(map[string]any{"project_root": projectRoot}),
+		},
+		{
+			"name":        "arena.jobs_status",
+			"description": "按 job_id 查询长任务状态/进度/结果/错误。",
+			"inputSchema": obj(map[string]any{"job_id": str, "project_root": projectRoot}, "job_id"),
+		},
+		{
+			"name":        "arena.build",
+			"description": "本地多目标导出：web/android/arcade 及本机试玩目标 windows/macos/linux（构建前先 check，Android 需 keystore 环境变量）。长任务：返回 job_id，产物与 receipt 在结果中。",
+			"inputSchema": obj(map[string]any{
+				"project_root": projectRoot, "targets": strList,
+			}),
+		},
+		{
+			"name":        "arena.preview",
+			"description": "试玩：默认 native 模式拉起已构建的本机可运行版本（先 arena.build 本机目标 windows/macos/linux，返回 pid/path），无需打开 Godot 编辑器；mode=web 时托管已有 Web 构建产物并返回本地 URL。",
+			"inputSchema": obj(map[string]any{
+				"project_root": projectRoot, "mode": str, "port": map[string]any{"type": "integer"},
+			}),
+		},
+		{
+			"name":        "arena.preview_stop",
+			"description": "停止 arena.preview 的本地预览会话。",
+			"inputSchema": obj(map[string]any{"session_id": str}, "session_id"),
+		},
+		{
+			"name":        "arena.aar_fetch",
+			"description": "构建 Android 真机街机包（Android+IO 板架构）前必做：按已验证版本矩阵从云端拉取桥接 AAR 并装配到 addons/game_arena_bridge/（只写 AAR+.gdap，不拷 Java 源码）。版本未命中矩阵返回 unsupported_version。",
+			"inputSchema": obj(map[string]any{
+				"project_root": projectRoot, "godot_version": str,
+			}),
+		},
+		{
+			"name":        "arena.share_web",
+			"description": "本地构建 Web→打包→云端登记取直传授权→预签名直传→确认生效，返回分享链接（可过期/吊销，独立子域托管）。作用域 shares:create。",
+			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot, "spec_version": map[string]any{"type": "integer"}}),
+		},
+		{
+			"name":        "arena.update",
+			"description": "按 platform-manifest.json 受管清单刷新平台文件到本二进制嵌入模板版本：用户未改动的文件才覆盖，已改动记冲突跳过，已删不复活。工具二进制升级后运行。",
+			"inputSchema": obj(map[string]any{"project_root": projectRoot}),
+		},
+	}
+}

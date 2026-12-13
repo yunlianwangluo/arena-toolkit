@@ -1,0 +1,79 @@
+package scaffold_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gamearena/arena-toolkit/internal/scaffold"
+)
+
+func TestWriteScaffold(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root := filepath.Join(t.TempDir(), "game")
+	result, err := scaffold.Write(scaffold.Options{
+		Root: root, ProjectName: "测试游戏", LocalSerial: true, CloudTunnel: true,
+	})
+	if err != nil {
+		t.Fatalf("write scaffold: %v", err)
+	}
+	for _, rel := range []string{
+		"project.godot", "scenes/main.tscn", "AGENTS.md", "SKILL.md", "export_presets.cfg",
+		"scripts/serial_bridge.gd", "scripts/virtual_mcu.gd", "scripts/cloud_tunnel.gd",
+		"scripts/serial_config.json", "scripts/cloud_tunnel_config.json",
+		".game-arena/spec.json", ".game-arena/resources.json",
+		".game-arena/platform-manifest.json", ".gitignore",
+	} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("missing scaffold file %s: %v", rel, err)
+		}
+	}
+	project, _ := os.ReadFile(filepath.Join(root, "project.godot"))
+	if !strings.Contains(string(project), "GameArenaSerial=") || !strings.Contains(string(project), "GameArenaCloudTunnel=") {
+		t.Fatalf("autoload registrations missing:\n%s", project)
+	}
+	serial, _ := os.ReadFile(filepath.Join(root, "scripts", "serial_config.json"))
+	var serialCfg map[string]any
+	if err := json.Unmarshal(serial, &serialCfg); err != nil {
+		t.Fatalf("serial config invalid: %v", err)
+	}
+	if serialCfg["baud_rate"] == nil || serialCfg["port"] == nil {
+		t.Fatalf("serial defaults missing: %v", serialCfg)
+	}
+
+	manifestData, _ := os.ReadFile(filepath.Join(root, ".game-arena", "platform-manifest.json"))
+	var manifest struct {
+		Files []struct {
+			Path   string `json:"path"`
+			SHA256 string `json:"sha256"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	foundSerial := false
+	for _, f := range manifest.Files {
+		if f.Path == "scripts/serial_bridge.gd" && f.SHA256 != "" {
+			foundSerial = true
+		}
+	}
+	if !foundSerial {
+		t.Fatalf("manifest missing serial_bridge.gd entry: %+v", manifest.Files)
+	}
+
+	if !result.GitInitialized {
+		t.Fatal("expected git initialized on fresh dir")
+	}
+	log, err := exec.Command("git", "-C", root, "log", "--oneline").Output()
+	if err != nil || !strings.Contains(string(log), "arena: init scaffold") {
+		t.Fatalf("initial commit missing: %v %s", err, log)
+	}
+	if len(result.Files) == 0 {
+		t.Fatal("result files empty")
+	}
+}

@@ -1,0 +1,823 @@
+package mcpserver
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gamearena/arena-toolkit/internal/aarfetch"
+	"github.com/gamearena/arena-toolkit/internal/apierr"
+	"github.com/gamearena/arena-toolkit/internal/assetsync"
+	"github.com/gamearena/arena-toolkit/internal/canonical"
+	"github.com/gamearena/arena-toolkit/internal/client"
+	"github.com/gamearena/arena-toolkit/internal/godotenv"
+	"github.com/gamearena/arena-toolkit/internal/jobs"
+	"github.com/gamearena/arena-toolkit/internal/localbuild"
+	"github.com/gamearena/arena-toolkit/internal/localcheck"
+	"github.com/gamearena/arena-toolkit/internal/scaffold"
+)
+
+// Server 工具分发器。Root 为缺省工程根（MCP Server 工作目录），工具参数可覆盖。
+type Server struct {
+	Client *client.Client
+	Sync   *assetsync.Service
+	AAR    *aarfetch.Service
+	Root   string
+	// LaunchPreview 拉起本机试玩程序（可注入以便测试）；为 nil 时直接执行产物文件。
+	LaunchPreview func(path string) (*exec.Cmd, error)
+
+	mu         sync.Mutex
+	jobsByRoot map[string]*jobs.Manager
+	previews   map[string]*previewSession
+	tools      map[string]func(map[string]any) (any, error)
+}
+
+// previewSession 一次试玩会话的托管对象：web 模式持有 HTTP 服务，native 模式持有子进程。
+type previewSession struct {
+	server *http.Server
+	cmd    *exec.Cmd
+}
+
+func (p *previewSession) stop() {
+	if p.server != nil {
+		_ = p.server.Close()
+	}
+	if p.cmd != nil && p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+		_ = p.cmd.Wait()
+	}
+}
+
+// NewServer 按环境变量构造（云端地址/Key 见 client.NewFromEnv）。
+func NewServer(root string) (*Server, error) {
+	if root == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		root = cwd
+	}
+	cl := client.NewFromEnv()
+	s := &Server{
+		Client:     cl,
+		Sync:       &assetsync.Service{Client: cl, Root: root},
+		AAR:        &aarfetch.Service{Client: cl},
+		Root:       root,
+		jobsByRoot: map[string]*jobs.Manager{},
+		previews:   map[string]*previewSession{},
+	}
+	s.tools = map[string]func(map[string]any) (any, error){
+		"arena.rules":            s.toolRules,
+		"arena.init":             s.toolInit,
+		"arena.spec_get":         s.toolSpecGet,
+		"arena.spec_push":        s.toolSpecPush,
+		"arena.resources_derive": s.toolResourcesDerive,
+		"arena.resources_get":    s.toolResourcesGet,
+		"arena.resources_push":   s.toolResourcesPush,
+		"arena.assets_generate":  s.toolAssetsGenerate,
+		"arena.assets_status":    s.toolJobsStatus,
+		"arena.assets_pull":      s.toolAssetsPull,
+		"arena.assets_push":      s.toolAssetsPush,
+		"arena.assets_upload":    s.toolAssetsUpload,
+		"arena.assets_sfx_find":  s.toolAssetsSfxFind,
+		"arena.check":            s.toolCheck,
+		"arena.jobs_status":      s.toolJobsStatus,
+		"arena.build":            s.toolBuild,
+		"arena.preview":          s.toolPreview,
+		"arena.preview_stop":     s.toolPreviewStop,
+		"arena.aar_fetch":        s.toolAARFetch,
+		"arena.share_web":        s.toolShareWeb,
+		"arena.update":           s.toolUpdate,
+	}
+	return s, nil
+}
+
+// CallTool 供 CLI（cmd/arena）与 MCP 共用同一分发。
+func (s *Server) CallTool(name string, args map[string]any) (any, error) {
+	handler, ok := s.tools[name]
+	if !ok {
+		return nil, apierr.Invalid("unknown tool: " + name)
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	return handler(args)
+}
+
+func (s *Server) jobsFor(root string) (*jobs.Manager, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m, ok := s.jobsByRoot[root]; ok {
+		return m, nil
+	}
+	m, err := jobs.NewManager(filepath.Join(root, ".game-arena", "jobs"))
+	if err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "init jobs store failed")
+	}
+	s.jobsByRoot[root] = m
+	return m, nil
+}
+
+func (s *Server) rootFrom(args map[string]any) string {
+	if v := argString(args, "project_root"); v != "" {
+		return v
+	}
+	return s.Root
+}
+
+func (s *Server) syncFor(root string) *assetsync.Service {
+	if root == s.Root {
+		return s.Sync
+	}
+	return &assetsync.Service{Client: s.Client, Root: root}
+}
+
+// projectIDFrom 优先取参数，其次本地同步状态。
+func (s *Server) projectIDFrom(root string, args map[string]any) (string, error) {
+	if v := argString(args, "project_id"); v != "" {
+		return v, nil
+	}
+	state, err := s.syncFor(root).LoadState()
+	if err == nil && state.ProjectID != "" {
+		return state.ProjectID, nil
+	}
+	return "", apierr.Invalid("缺少 project_id（参数或 .game-arena/sync-state.json）")
+}
+
+func argString(args map[string]any, key string) string {
+	v, _ := args[key].(string)
+	return strings.TrimSpace(v)
+}
+
+func argBool(args map[string]any, key string, def bool) bool {
+	if v, ok := args[key].(bool); ok {
+		return v
+	}
+	return def
+}
+
+func argInt(args map[string]any, key string, def int) int {
+	switch v := args[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case string:
+		n, _ := strconv.Atoi(v)
+		return n
+	}
+	return def
+}
+
+func argStringList(args map[string]any, key string) []string {
+	if list, ok := args[key].([]string); ok {
+		return list
+	}
+	raw, _ := args[key].([]any)
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// --- 工具实现 ---
+
+func (s *Server) toolRules(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	result, err := s.syncFor(root).Rules(context.Background(), argBool(args, "refresh", false))
+	if err != nil {
+		return nil, err
+	}
+	var bundle map[string]any
+	if err := json.Unmarshal(result.Bundle, &bundle); err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUpstreamFailure, "decode rules bundle failed")
+	}
+	bundle["fetched_at"] = result.FetchedAt.Format(time.RFC3339)
+	bundle["stale"] = result.Stale
+	bundle["cache_path"] = ".game-arena/rules.json"
+	return bundle, nil
+}
+
+func (s *Server) toolInit(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	name := argString(args, "name")
+	templateName := argString(args, "template")
+	localSerial := argBool(args, "local_serial", true)
+	cloudTunnel := argBool(args, "cloud_tunnel", true)
+	if modules, ok := args["modules"].(map[string]any); ok {
+		if v, ok := modules["local_serial"].(bool); ok {
+			localSerial = v
+		}
+		if v, ok := modules["cloud_tunnel"].(bool); ok {
+			cloudTunnel = v
+		}
+	}
+	// 有模板名时用规则束校验其存在且已开放（拉取失败仅警告，不阻断本地脚手架）。
+	var warnings []string
+	if templateName != "" {
+		if result, err := s.syncFor(root).Rules(context.Background(), false); err == nil {
+			var bundle struct {
+				Templates []struct {
+					Name    string `json:"name"`
+					Enabled bool   `json:"enabled"`
+				} `json:"templates"`
+			}
+			if json.Unmarshal(result.Bundle, &bundle) == nil {
+				found := false
+				for _, t := range bundle.Templates {
+					if t.Name == templateName {
+						found = true
+						if !t.Enabled {
+							return nil, apierr.Invalid("模板未开放: " + templateName)
+						}
+					}
+				}
+				if !found {
+					return nil, apierr.Invalid("模板不在规则束中: " + templateName)
+				}
+			}
+		} else {
+			warnings = append(warnings, "规则束拉取失败，模板未经校验")
+		}
+	}
+
+	projectID := argString(args, "project_id")
+	if projectID == "" {
+		godotVersion := godotenv.Discover().Version
+		id, err := s.Client.CreateProject(context.Background(), firstNonEmpty(name, "未命名街机项目"), godotVersion)
+		if err == nil {
+			projectID = id
+		} else {
+			warnings = append(warnings, "云端项目登记失败（离线先建本地工程）: "+err.Error())
+		}
+	}
+
+	result, err := scaffold.Write(scaffold.Options{
+		Root: root, ProjectName: name, LocalSerial: localSerial, CloudTunnel: cloudTunnel,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result.Warnings = append(result.Warnings, warnings...)
+	if projectID != "" {
+		// root 与 Server.Root 可能不同，状态写到目标工程；读取失败只告警，不以空状态覆盖已有文件。
+		syncSvc := s.syncFor(root)
+		if state, err := syncSvc.LoadState(); err != nil {
+			result.Warnings = append(result.Warnings, "sync-state 读取失败: "+err.Error())
+		} else {
+			state.ProjectID = projectID
+			// 通过 sync 服务落盘状态（saveState 未导出，借 PullSpec 前的最小写：直接写文件）。
+			if err := saveSyncState(root, state); err != nil {
+				result.Warnings = append(result.Warnings, "sync-state 写入失败: "+err.Error())
+			}
+		}
+	}
+	out := map[string]any{
+		"project_id":      projectID,
+		"project_root":    result.Root,
+		"files":           result.Files,
+		"git_initialized": result.GitInitialized,
+		"environment":     result.Environment,
+	}
+	if len(result.Warnings) > 0 {
+		out["warnings"] = result.Warnings
+	}
+	return out, nil
+}
+
+// commitCheckpoint 提交本地 git 检查点；失败记到 stderr 并继续（stdio 模式下 stdout 是协议通道不可写）。
+// 检查点只是本地工程的保险，不让它的失败否定已成功的工具结果，但也不静默吞掉。
+func commitCheckpoint(root, message string) {
+	if err := scaffold.CommitCheckpoint(root, message); err != nil {
+		fmt.Fprintf(os.Stderr, "arena-toolkit: checkpoint failed: %v\n", err)
+	}
+}
+
+func saveSyncState(root string, state assetsync.SyncState) error {
+	state.UpdatedAt = time.Now()
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(root, ".game-arena", "sync-state.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+func (s *Server) toolSpecGet(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	projectID, err := s.projectIDFrom(root, args)
+	if err != nil {
+		return nil, err
+	}
+	return s.syncFor(root).PullSpec(context.Background(), projectID)
+}
+
+func (s *Server) toolSpecPush(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	projectID, err := s.projectIDFrom(root, args)
+	if err != nil {
+		return nil, err
+	}
+	env, err := s.syncFor(root).PushSpec(context.Background(), projectID)
+	if err != nil {
+		return nil, err
+	}
+	// 同步成功后按新规格重生成设备配置（若硬件段存在）。
+	writeConfigsFromSpec(root, env.Spec)
+	commitCheckpoint(root, fmt.Sprintf("arena: spec sync v%d", env.SpecVersion))
+	return env, nil
+}
+
+func writeConfigsFromSpec(root string, spec map[string]any) {
+	hardware, _ := spec["hardware"].(map[string]any)
+	if hardware == nil {
+		return
+	}
+	serial, _ := hardware["serial"].(map[string]any)
+	tunnel, _ := hardware["cloud_tunnel"].(map[string]any)
+	_ = scaffold.WriteSerialConfigs(root, serial, tunnel)
+}
+
+func (s *Server) toolResourcesDerive(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	projectID, err := s.projectIDFrom(root, args)
+	if err != nil {
+		return nil, err
+	}
+	return s.syncFor(root).DeriveResources(context.Background(), projectID)
+}
+
+func (s *Server) toolResourcesGet(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	projectID, err := s.projectIDFrom(root, args)
+	if err != nil {
+		return nil, err
+	}
+	return s.syncFor(root).PullResources(context.Background(), projectID)
+}
+
+func (s *Server) toolResourcesPush(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	projectID, err := s.projectIDFrom(root, args)
+	if err != nil {
+		return nil, err
+	}
+	env, err := s.syncFor(root).PushResources(context.Background(), projectID)
+	if err != nil {
+		return nil, err
+	}
+	commitCheckpoint(root, fmt.Sprintf("arena: resources sync spec v%d", env.SpecVersion))
+	return env, nil
+}
+
+func (s *Server) toolAssetsPull(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	projectID, err := s.projectIDFrom(root, args)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.syncFor(root).PullAssets(context.Background(), projectID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"items": items, "manifest_hash": manifestHash(items)}, nil
+}
+
+func manifestHash(items []assetsync.ManifestItem) string {
+	hash, _ := canonical.HashValue(items)
+	return hash
+}
+
+func (s *Server) toolAssetsPush(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	projectID, err := s.projectIDFrom(root, args)
+	if err != nil {
+		return nil, err
+	}
+	rawItems, _ := args["items"].([]any)
+	pushes := make([]assetsync.PushItem, 0, len(rawItems))
+	for _, raw := range rawItems {
+		item, _ := raw.(map[string]any)
+		if item == nil {
+			continue
+		}
+		pushes = append(pushes, assetsync.PushItem{
+			Role:         stringValue(item["role"]),
+			Filename:     stringValue(item["filename"]),
+			SourceURL:    stringValue(item["source_url"]),
+			License:      stringValue(item["license"]),
+			DownloadedAt: stringValue(item["downloaded_at"]),
+			DurationMS:   argInt(item, "duration_ms", 0),
+		})
+	}
+	env, err := s.syncFor(root).PushAssets(context.Background(), projectID, pushes)
+	if err != nil {
+		return nil, err
+	}
+	commitCheckpoint(root, "arena: assets pushed")
+	return env, nil
+}
+
+// toolAssetsUpload 把本地素材字节传到后台成为正式资产，返回 asset_id 供后处理任务引用。
+func (s *Server) toolAssetsUpload(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	relPath := argString(args, "path")
+	if relPath == "" {
+		return nil, apierr.Invalid("path is required（工程 assets/ 下相对路径）")
+	}
+	uploaded, err := s.syncFor(root).UploadAsset(context.Background(), relPath, argString(args, "name"), argString(args, "type"))
+	if err != nil {
+		return nil, err
+	}
+	return uploaded, nil
+}
+
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func (s *Server) toolAssetsSfxFind(args map[string]any) (any, error) {
+	purpose := firstNonEmpty(argString(args, "purpose"), "短音效")
+	style := firstNonEmpty(argString(args, "style"), "（不限）")
+	maxSeconds := argInt(args, "max_seconds", 2)
+	text := fmt.Sprintf(`按「用途=%s、风格=%s、时长≤%d 秒」联网搜索现成短音效：
+1. 优先 CC0 / Public Domain / 可商用（免版税）来源，禁止不明打包站与未授权搬运；
+2. 下载后放入工程 assets/，用 arena.assets_push 登记：params 必须留 source_url（来源页）、license（许可证标识）、downloaded_at（下载时间），音频时长填 duration_ms；
+3. 登记后用 arena.check 复核（license 缺失会警告、云端确认会被拒绝）；
+4. 搜不到再手动上传自有录音；实在不行才考虑云端短片段或 Godot 合成占位（AudioStreamGenerator）。`, purpose, style, maxSeconds)
+	return map[string]any{"guidance": text}, nil
+}
+
+func (s *Server) toolCheck(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	manager, err := s.jobsFor(root)
+	if err != nil {
+		return nil, err
+	}
+	jobID, err := manager.Start("arena.check", func(ctx context.Context, progress jobs.ProgressFunc, _ func(string)) (json.RawMessage, error) {
+		progress(10)
+		bin := godotenv.Discover().Path
+		runner := localcheck.New(bin)
+		checks := runner.Run(ctx, root)
+		progress(90)
+		passed := localcheck.AllPassed(checks)
+		if passed {
+			commitCheckpoint(root, "arena: check passed")
+		}
+		progress(100)
+		out, _ := json.Marshal(map[string]any{"checks": checks, "passed": passed})
+		return out, nil
+	})
+	if err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "start check job failed")
+	}
+	return map[string]any{"job_id": jobID}, nil
+}
+
+func (s *Server) toolJobsStatus(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	manager, err := s.jobsFor(root)
+	if err != nil {
+		return nil, err
+	}
+	jobID := argString(args, "job_id")
+	job, err := manager.Get(jobID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(job)
+	if err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "encode job failed")
+	}
+	var view map[string]any
+	if err := json.Unmarshal(data, &view); err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "decode job failed")
+	}
+	return view, nil
+}
+
+func (s *Server) toolBuild(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	manager, err := s.jobsFor(root)
+	if err != nil {
+		return nil, err
+	}
+	targets := argStringList(args, "targets")
+	if len(targets) == 0 {
+		targets = []string{"web", "android", "arcade"}
+	}
+	syncSvc := s.syncFor(root)
+	jobID, err := manager.Start("arena.build", func(ctx context.Context, progress jobs.ProgressFunc, _ func(string)) (json.RawMessage, error) {
+		progress(5)
+		bin := godotenv.Discover().Path
+		checks := localcheck.New(bin).Run(ctx, root)
+		if !localcheck.AllPassed(checks) {
+			return nil, apierr.Invalid("构建前 check 未通过").WithDetails(map[string]any{"checks": checks})
+		}
+		progress(15)
+		exporter := &localbuild.Exporter{GodotBin: bin}
+		outDir := filepath.Join(root, ".game-arena", "build")
+		results := []localbuild.Result{}
+		for i, target := range targets {
+			result, err := exporter.Export(ctx, root, target, filepath.Join(outDir, target))
+			if err != nil {
+				return nil, err
+			}
+			results = append(results, result)
+			progress(15 + 70*(i+1)/len(targets))
+		}
+		if err := s.freezeHardwareManifest(ctx, root, syncSvc); err != nil {
+			return nil, err
+		}
+		receipt, err := s.buildReceipt(ctx, root, syncSvc, checks, results)
+		if err != nil {
+			return nil, err
+		}
+		progress(95)
+		commitCheckpoint(root, "arena: build "+receipt.ReceiptID)
+		progress(100)
+		out, _ := json.Marshal(map[string]any{
+			"artifacts": results,
+			"receipt":   receipt,
+		})
+		return out, nil
+	})
+	if err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "start build job failed")
+	}
+	return map[string]any{"job_id": jobID}, nil
+}
+
+// buildReceiptData 构建凭证（本地权威记录，回传登记见 PostBuildReceipt）。
+type buildReceiptData struct {
+	ReceiptID            string              `json:"receipt_id"`
+	ProjectID            string              `json:"project_id"`
+	SpecVersion          int                 `json:"spec_version"`
+	TreeHash             string              `json:"tree_hash"`
+	CheckPassed          int                 `json:"check_passed"`
+	CheckTotal           int                 `json:"check_total"`
+	HardwareManifestHash string              `json:"hardware_manifest_hash"`
+	Targets              []localbuild.Result `json:"targets"`
+	BuiltAt              time.Time           `json:"built_at"`
+	Uploaded             bool                `json:"uploaded"`
+	CloudReceiptID       string              `json:"cloud_receipt_id,omitempty"`
+}
+
+func (s *Server) buildReceipt(ctx context.Context, root string, syncSvc *assetsync.Service, checks []localcheck.Check, results []localbuild.Result) (buildReceiptData, error) {
+	state, err := syncSvc.LoadState()
+	if err != nil {
+		return buildReceiptData{}, err
+	}
+	treeHash, err := localbuild.HashProjectTree(root)
+	if err != nil {
+		return buildReceiptData{}, apierr.Wrap(err, apierr.CodeUnavailable, "hash project tree failed")
+	}
+	passed := 0
+	for _, c := range checks {
+		if c.Passed {
+			passed++
+		}
+	}
+	manifestHash := ""
+	if hash, err := canonical.HashFile(filepath.Join(root, ".game-arena", "hardware.json")); err == nil {
+		manifestHash = hash
+	}
+	idBytes := make([]byte, 8)
+	_, _ = rand.Read(idBytes)
+	receipt := buildReceiptData{
+		ReceiptID:            "rcpt-" + hex.EncodeToString(idBytes),
+		ProjectID:            state.ProjectID,
+		SpecVersion:          state.SpecVersion,
+		TreeHash:             treeHash,
+		CheckPassed:          passed,
+		CheckTotal:           len(checks),
+		HardwareManifestHash: manifestHash,
+		Targets:              results,
+		BuiltAt:              time.Now(),
+	}
+	receiptsDir := filepath.Join(root, ".game-arena", "receipts")
+	if err := os.MkdirAll(receiptsDir, 0o755); err == nil {
+		data, _ := json.MarshalIndent(receipt, "", "  ")
+		_ = os.WriteFile(filepath.Join(receiptsDir, receipt.ReceiptID+".json"), data, 0o644)
+	}
+	if state.ProjectID != "" {
+		if cloudID, uploaded, err := s.Client.PostBuildReceipt(ctx, receipt); err == nil && uploaded {
+			receipt.Uploaded = true
+			receipt.CloudReceiptID = cloudID
+		}
+	}
+	return receipt, nil
+}
+
+func (s *Server) toolAssetsGenerate(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	manager, err := s.jobsFor(root)
+	if err != nil {
+		return nil, err
+	}
+	capability := argString(args, "capability")
+	if capability == "" {
+		return nil, apierr.Invalid("capability is required")
+	}
+	input, _ := args["input"].(map[string]any)
+	payload := map[string]any{"capability": capability, "input": input}
+	if v := argString(args, "provider"); v != "" {
+		payload["provider"] = v
+	}
+	if v := argString(args, "model"); v != "" {
+		payload["model"] = v
+	}
+	budgetMinutes := argInt(args, "timeout_minutes", 30)
+	if budgetMinutes <= 0 {
+		budgetMinutes = 30
+	}
+	jobID, err := manager.Start("arena.assets_generate", func(ctx context.Context, progress jobs.ProgressFunc, setCloud func(string)) (json.RawMessage, error) {
+		progress(5)
+		taskID, err := s.Client.CreateAssetTask(ctx, payload)
+		if err != nil {
+			return nil, err
+		}
+		setCloud(taskID)
+		deadline := time.Now().Add(time.Duration(budgetMinutes) * time.Minute)
+		backoff := 5 * time.Second
+		for {
+			if time.Now().After(deadline) {
+				return nil, apierr.Timeout("cloud generation exceeded polling budget").
+					WithDetails(map[string]any{"cloud_task_id": taskID, "budget_minutes": budgetMinutes})
+			}
+			state, err := s.Client.GetAssetTask(ctx, taskID)
+			if err != nil {
+				return nil, err
+			}
+			progress(5 + state.Progress*90/100)
+			switch state.Status {
+			case "SUCCEEDED", "ARCHIVED":
+				out, _ := json.Marshal(map[string]any{
+					"cloud_task_id": taskID, "state": state.Status, "progress": state.Progress,
+				})
+				return out, nil
+			case "FAILED", "CANCELLED":
+				return nil, apierr.New(apierr.CodeUpstreamFailure, "cloud generation failed: "+state.Status).
+					WithDetails(map[string]any{"cloud_task_id": taskID})
+			}
+			select {
+			case <-ctx.Done():
+				return nil, apierr.Timeout("polling cancelled")
+			case <-time.After(backoff):
+			}
+			if backoff < 30*time.Second {
+				backoff *= 2
+				if backoff > 30*time.Second {
+					backoff = 30 * time.Second
+				}
+			}
+		}
+	})
+	if err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "start assets_generate job failed")
+	}
+	return map[string]any{"job_id": jobID}, nil
+}
+
+// toolPreview 试玩入口：默认 native 直接拉起本机可运行版本（构建产物由 arena.build
+// 的本机目标产出，导出是长任务、走 job，不在这里同步构建）；mode=web 保留浏览器托管。
+func (s *Server) toolPreview(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	switch mode := argString(args, "mode"); mode {
+	case "", "native":
+		return s.previewNative(root)
+	case "web":
+		return s.previewWeb(root, argInt(args, "port", 0))
+	default:
+		return nil, apierr.Invalid("preview mode 只支持 native|web").
+			WithDetails(map[string]any{"mode": mode})
+	}
+}
+
+func (s *Server) previewNative(root string) (any, error) {
+	target := localbuild.HostTarget()
+	artifact := filepath.Join(root, ".game-arena", "build", target, localbuild.OutputName(target))
+	if _, err := os.Stat(artifact); err != nil {
+		return nil, apierr.Unavailable("本地尚无本机可运行构建产物，先用 arena.build 构建本机目标").
+			WithDetails(map[string]any{
+				"target": target,
+				"hint":   "arena.build targets=[\"" + target + "\"] 后再 arena.preview（无需打开 Godot 编辑器）",
+			})
+	}
+	if target == "macos" {
+		// macOS 产物为 zip（内含 .app），无法直接拉起：给出明确去向，不静默失败。
+		return nil, apierr.Unavailable("macOS 构建产物为 zip，请解压后打开 .app 试玩").
+			WithDetails(map[string]any{"path": artifact})
+	}
+	launch := s.LaunchPreview
+	if launch == nil {
+		launch = func(path string) (*exec.Cmd, error) {
+			cmd := exec.Command(path)
+			cmd.Dir = filepath.Dir(path)
+			if err := cmd.Start(); err != nil {
+				return nil, err
+			}
+			return cmd, nil
+		}
+	}
+	cmd, err := launch(artifact)
+	if err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "启动本机试玩程序失败")
+	}
+	sessionID := "prev-" + randomHex(8)
+	s.mu.Lock()
+	s.previews[sessionID] = &previewSession{cmd: cmd}
+	s.mu.Unlock()
+	return map[string]any{
+		"session_id": sessionID,
+		"pid":        cmd.Process.Pid,
+		"path":       artifact,
+		"target":     target,
+	}, nil
+}
+
+func (s *Server) previewWeb(root string, port int) (any, error) {
+	webDir := filepath.Join(root, ".game-arena", "build", "web")
+	if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
+		return nil, apierr.Unavailable("本地尚无 Web 构建产物，先 arena.build web 目标").
+			WithDetails(map[string]any{"hint": "arena.build targets=[\"web\"] 后再 preview"})
+	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return nil, apierr.Wrap(err, apierr.CodeUnavailable, "listen preview port failed")
+	}
+	sessionID := "prev-" + randomHex(8)
+	server := &http.Server{Handler: http.FileServer(http.Dir(webDir)), ReadHeaderTimeout: 10 * time.Second}
+	s.mu.Lock()
+	s.previews[sessionID] = &previewSession{server: server}
+	s.mu.Unlock()
+	go func() { _ = server.Serve(listener) }()
+	actualPort := listener.Addr().(*net.TCPAddr).Port
+	return map[string]any{
+		"url":        fmt.Sprintf("http://127.0.0.1:%d/", actualPort),
+		"session_id": sessionID,
+	}, nil
+}
+
+func (s *Server) toolPreviewStop(args map[string]any) (any, error) {
+	sessionID := argString(args, "session_id")
+	s.mu.Lock()
+	session, ok := s.previews[sessionID]
+	if ok {
+		delete(s.previews, sessionID)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return nil, apierr.NotFound("preview session not found: " + sessionID)
+	}
+	session.stop()
+	return map[string]any{"stopped": true, "session_id": sessionID}, nil
+}
+
+func (s *Server) toolAARFetch(args map[string]any) (any, error) {
+	root := s.rootFrom(args)
+	version := argString(args, "godot_version")
+	result, err := s.AAR.Fetch(context.Background(), root, version)
+	if err != nil {
+		return nil, err
+	}
+	// 装配后按规格重生成设备配置（规格已同步时）。
+	if env, err := s.syncFor(root).LoadSpec(); err == nil {
+		writeConfigsFromSpec(root, env.Spec)
+	}
+	commitCheckpoint(root, "arena: aar assembled "+result.AARVersion)
+	return result, nil
+}
+
+func randomHex(bytesLen int) string {
+	buf := make([]byte, bytesLen)
+	_, _ = rand.Read(buf)
+	return hex.EncodeToString(buf)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}

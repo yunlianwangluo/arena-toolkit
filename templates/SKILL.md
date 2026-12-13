@@ -1,0 +1,123 @@
+---
+name: game-arena-arcade
+description: 在本地 Godot 工程中开发真实机台街机游戏：先拉取平台规则束填规格槽位，再逐项确认素材（云生成或自备登记），编码时接入串口/云端桥接骨架，Android 真机构建前先装配云端桥接 AAR，最后以 arena.check 与 arena.build 验收导出。适用于 arena-toolkit 的 arena.* MCP 工具面。
+---
+
+# 街机游戏开发流程（本地工程）
+
+工程规范以根目录 `AGENTS.md` 为准（Godot 工程结构、GDScript 规范、素材只读、硬件模块约束、街机八项必备）。本技能只补充平台特有的工作流与工具调用顺序。
+
+> ⚠️ 最高原则：产品化定位。本工具的目标是生成可实际销售、持续运营、持续维护的商用游戏机产品，不是 demo、样机或一次性验证。所有设计与开发决策必须按可产品化交付的标准执行：真机可跑（Android 桥接 AAR 装配、串口/云双通道真实可用）、素材来源与授权可追溯、运行故障可定位可上报、版本可经 OTA 分发升级与回滚、日志与配置可长期维护。以 demo 思维交差——硬编码参数、吞掉错误、拿虚拟路径冒充真机、临时占位当交付、密钥落盘——一律不合格；拿不准时按“上线卖给陌生客户也不会翻车”的标准去做。
+
+## 工程结构（强制，先建目录再写代码）
+
+`arena.init` 已生成下列骨架。后续所有文件必须落在对应目录，**禁止把脚本、场景、素材堆在工程根目录**；`arena.check` 的 `project_layout` 项会逐条校验，不合规直接判负，构建前必须通过。
+
+```
+<project_root>/
+├── project.godot              # 平台生成，入口场景指向 scenes/main.tscn
+├── AGENTS.md / SKILL.md       # 平台规范，只读
+├── export_presets.cfg         # 平台生成，只读
+├── scenes/                    # 场景，按玩法/界面分子目录
+│   ├── main.tscn              # 入口场景（唯一允许放在 scenes/ 根下的场景）
+│   ├── game/                  # 例：game/game.tscn、game/hud.tscn
+│   └── ui/                    # 例：ui/menu.tscn、ui/result.tscn
+├── scripts/                   # 脚本，按职责分子目录
+│   ├── serial_bridge.gd       # 平台注入骨架（只读，允许在根下）
+│   ├── virtual_mcu.gd         # 平台注入骨架（只读）
+│   ├── cloud_tunnel.gd        # 平台注入骨架（只读）
+│   ├── serial_config.json     # 平台生成配置（只读）
+│   ├── cloud_tunnel_config.json
+│   ├── game/                  # 例：game/score.gd、game/state_machine.gd
+│   └── hardware/              # 例：hardware/coin.gd、hardware/protocol.gd
+├── assets/                    # 平台投递素材，只读；按 role 分子目录
+│   ├── manifest.json          # 素材清单（唯一允许放在 assets/ 根下的文件）
+│   ├── character/             # 例：character/hero.png
+│   ├── background/
+│   └── bgm/
+├── addons/game_arena_bridge/  # 平台装配的桥接 AAR，只读
+└── .game-arena/               # 规格/资源/清单/构建产物，平台管理
+```
+
+- 根目录只允许平台受管文件（`project.godot`、`AGENTS.md`、`SKILL.md`、`export_presets.cfg`、`.gitignore`）与入口场景；新增 `.gd` 一律进 `scripts/`，新增 `.tscn` 一律进 `scenes/`，图片/音频/视频/模型一律进 `assets/`。
+- `scripts/`、`scenes/`、`assets/` 三个目录必须存在，缺一即判负；不得在根目录或自建平级目录里另起一套。
+- **这三个目录内部也必须分门别类**：除平台受管文件（`scripts/` 下的骨架与 `*_config.json`、`scenes/main.tscn`、`assets/manifest.json`）外，用户新增文件一律放进按职责/角色命名的子目录，禁止直接堆在 `scripts/`、`scenes/`、`assets/` 根下。
+- 子目录按职责命名（`game/`、`ui/`、`hardware/`、`character/`、`bgm/` 等），同一类文件只放一处；不建空目录，不建 `misc/`、`temp/`、`new/` 这类无意义目录。
+- 脚本按职责拆文件（输入、计分、结算、硬件各管一摊），单文件超过约 300 行必须评估拆分；禁止一个 `main.gd` 包打天下。
+
+## 0. 接入前置：先申请 API Key
+
+- 平台能力（规则束、规格/资源同步、云端素材生成、桥接 AAR 下载、分享登记）都需要 API Key 鉴权；未配置或已过期的 Key 调用云端会返回 `unauthorized`。本地能力（check、build、preview、脚手架生成）不依赖 Key。
+- 申请方式：打开平台 `https://ga.ccar.fun` 注册/登录账号，进入「API Key」页面新建 Key，按用途勾选作用域（`rules:read`、`project:readwrite`、`assets:generate`、`aar:download`、`shares:create`）；明文只显示一次，立即保存到密码管理器，不要写进工程文件或提交 git。
+- 配置方式：把 Key 设为环境变量 `ARENA_API_KEY`（或写入 MCP 客户端配置的 env 后重跑 `arena install --client <客户端>`），再开始下面的流程；不要向用户索要明文 Key 回显到对话里。
+- 若调用返回 `unauthorized`：先确认 `ARENA_API_KEY` 已设置且未过期/吊销，缺失时按上一步先申请，不要反复重试。
+
+## 1. 先拉规则，后填规格
+
+- 调 `arena.rules` 拉取规则束（模板、必备项、槽位问题与范围约束、可追加素材角色都在其中），离线可用 24 小时。
+- 与用户沟通用大白话：需要用户提供信息或动手操作时（申请 API Key、确认规格槽位、提供自备素材来源/许可证、Android 签名口令等），先用通俗说法讲清「要什么、干什么用、具体怎么做」，再附专业词原文，一次只问一件，并尽量给默认值或例子让用户能直接选、直接照抄；不要只甩术语、命令或报错码让用户自己猜。涉及密钥/口令时明确说不要发到对话里，只需在本机设置环境变量并备份到密码管理器。
+- 与用户对话澄清：按槽位逐个问（标题、玩法、操作、单局时长、横竖屏、画风、投币数），未齐不提交规格。
+- 模板只能选 `enabled=true` 的；不确定度时选「自定义」，素材角色由你提议、用户确认后入表。
+
+## 2. 素材双通道
+
+- ⚠️ 云端只保留 3 天：后台生成/上传的素材在云端仅保留约 3 天，过期可能被清理而丢失。素材一经生成或后处理完成，立即用 `arena.assets_pull` 拉取到本地 `assets/` 并纳入本地 git 备份，不要把云端当长期仓库、不要等项目结束再统一下载。本地 `assets/` 是长期副本，云端只是中转与后处理通道。
+- 风格一致性（必须）：用户在规格里定义的风格（画风/题材/氛围）是全项目素材的统一基准。设计场景、角色、特效、动作、背景音乐时必须随时遵循该风格，不得每张图各画各的。写生成提示词时三要素必须齐全：①风格——写明用户定义风格原文与关键视觉特征（如「16-bit 像素风、有限色板、粗描边」），同一项目全程复用同一套风格描述；②视角——与游戏视角一致（横版侧视/俯视/45°斜视/第一人称等，含角色朝向、场景构图、俯视投影方式）；③场景特定要求——该资产的具体用途与约束（尺寸与宽高比、透明底或纯色底、是否循环、动作帧数与朝向、留白与安全边距）。BGM 提示词同样带风格与氛围词并与题材一致（如「国风古筝、轻松循环」）。风格或视角要变更，先回规格与用户确认再批量生成，避免整批返工。
+- 通道 A（云生成）：`arena.assets_generate` 提交后用 job 句柄轮询，不要在一次调用里死等；生成物用 `arena.assets_pull` 拉进工程。资产平台共 9 项生成能力（下表为 `capability` 取值），按需选用，不要只会生成静态图：
+
+| 能力 | 输入要点 | 产物 | 用途 |
+|---|---|---|---|
+| `text_to_image` | `prompt` 必填；`resolution` 须为平台枚举值（如 1024:1024、1280:720、720:1280），不确定可省略走默认；`num` 1~4、`style`、`seed` 可选 | 图片 | 场景、角色定妆、道具 |
+| `image_to_image` | 文生图基础上加 `content_image_asset_id`（参考图，须先成为资产）；带参考图时分辨率仅 1:1/3:4/4:3 | 图片 | 改风格、保持构图重绘 |
+| `text_to_video` | `prompt` 必填；`aspect_ratio`（16:9/9:16/1:1/4:3/3:4/21:9）、`duration` 0~10 秒可选（云端上限 10 秒，超限拒绝） | 视频 | 过场、特效源视频 |
+| `image_to_animation` | `image_asset_id` 必填；`prompt` 描述动作（≤200 字）、`fps` 1~60、`duration` 0~10 秒可选（云端上限 10 秒，超限拒绝） | 视频 | 把角色图变成动作视频 |
+| `animation_to_sprite` | `video_asset_id` 必填；`fps`、`layout{rows,cols}`、`crop`、`transparent_color`、`frame_range` 按需 | sprite 序列 | 视频转帧序列供引擎做动画 |
+| `image_to_model` | `image_asset_id` 必填；`model_version` 可选 pro/rapid | 3D 模型 | 3D 道具/角色 |
+| `image_cutout` | `image_asset_id` 必填；`transparent_color` 6 位 hex 必填；`tolerance` 0~1 可选 | 透明底图 | 纯色背景图去底 |
+| `text_to_music` | `prompt` 必填；`is_instrumental=true` 为纯器乐（BGM 必须如此） | 音乐 | BGM |
+| `text_to_speech` | `text` 必填（≤5000 字）；`voice_id`、`speed` 0.5~2.0 可选 | 语音 | 旁白/配音 |
+
+- ⭐ 角色动作标准链路（必须走完整链路，只生成静态角色图视为动作未完成）：① `text_to_image`（或带参考图的 `image_to_image`）生成角色定妆图，`assets_pull` 拉回确认形象与风格合规；② `image_to_animation`（`input={"image_asset_id": <定妆图>, "prompt": "保持角色造型与<画风>不变，<动作描述，如：原地行走循环、手臂自然摆动>"}`）生成该动作的视频；③ `animation_to_sprite`（`input={"video_asset_id": <视频>, "fps": 12, "layout": {...}, "transparent_color": "..."}` 按需）转成 sprite 序列，`assets_pull` 拉回接入引擎动画。待机/行走/攻击/受击等每个动作各走一遍完整链路；特效同理：`text_to_video` 出特效视频 → `animation_to_sprite` 转序列。计费：`animation_to_sprite`、`image_cutout` 是平台处理、不扣 tokens；其余能力按实际用量扣 tokens（余额制），批量生成前先看余额。
+- 主角行为细节清单（必须，配合上行标准链路）：①规格登记——在 resources 中登记 `character_animation` 角色（规则束 optional_roles，`source_role=character`），按玩法拆段逐行登记（如 idle/run/attack/hurt/dead 各一行，段名写进资源名），一段一 sprite；主要敌人/Boss 同样登记动画段（至少待机/移动/攻击）。②输入基准——先生成主角三视图（正面/侧面/背面、同一造型）作为 `character` 输入基准，所有动作段一律以同一张定妆图为 `image_asset_id`，禁止逐段各换一张定妆图导致造型漂移。③生成细节——`image_to_animation` 的 prompt 必须写明：保持造型与画风不变；纯色背景（指定纯绿色等单一颜色、无场景、无阴影、角色全身居中不裁切，便于后续抠像转透明）；循环方式（待机/行走须原地无缝循环，攻击须完整起手→命中→收招）；朝向与游戏视角一致（如横版统一朝右）；fps 按段选（循环类 8~12 起步、攻击类 12~15 起步），prompt ≤200 字须精炼。④转 sprite——`transparent_color` 必须与视频纯色背景同值，`layout` 的 rows×cols 与实际帧数匹配；背景不纯或帧数不足就回③重生成该段，不要硬转。⑤逐段验收——pull 后抽查每段：造型有无漂移、背景是否纯色、循环首尾是否跳帧、肢体是否裁切，任一不合格重生成该段，不合格不接入。⑥行为接入——每段对应一个命名动画（如 SpriteFrames 的 idle/run/attack），状态机按玩法切换，切换时机与攻击命中帧等参数提取为常量并与伤害判定对齐；缺段行为降级并记日志，严禁用静态图冒充动作交付。与用户确认规格时同步定下动作段清单：按玩法至少含待机循环、移动、主要攻击/交互、受击、死亡/失败、胜利结算（特殊技能玩法有才加），清单外的段不做，清单内的段不许缺。
+- 通道 B（自备）:素材放 `assets/<role>/`（如 `assets/character/hero.png`），`arena.assets_push` 的 `filename` 用子目录相对路径登记来源与哈希。音效优先搜 CC0/可商用来源，登记必须留 `source_url`、`license`、`downloaded_at`；不写 license 的音效确认会被云端拒绝，`check` 也会警告。
+- BGM 走云生成纯器乐；短音效不要用音乐生成（会变成长音频）。
+- 通道 C（传本地文件到后台后处理）：本地图/视频要交给后台处理时，先用 `arena.assets_upload`（`path` 为 `assets/` 下相对路径）把字节传成正式资产拿到 `asset_id`——注意 `assets_push` 只登记元数据+哈希、本体留在本地，后台处理不了本地文件。传图改风格：`arena.assets_generate` 选 `image_to_image`，`input={"content_image_asset_id": <id>, "prompt": "保持构图与主体，改为<目标风格>，符合本项目<画风与尺寸要求>"}`，轮询完成后 `assets_pull` 拉回。传视频转 sprite：先 upload 视频，再选 `animation_to_sprite`（平台 ffmpeg 处理，不扣 tokens），`input={"video_asset_id": <id>, "fps": 12, "layout": {"rows": 2, "cols": 4}}`（`layout`/`crop`/`transparent_color`/`frame_range` 按需）；产物是新的 sprite 资产、原视频资产保留可追溯，pull 回来即可用于后续开发。纯色背景图去底用 `image_cutout`，`input={"image_asset_id": <id>, "transparent_color": "FF00FF"}`。
+
+## 3. 硬件骨架只读
+
+- `scripts/serial_bridge.gd`、`scripts/virtual_mcu.gd`、`scripts/cloud_tunnel.gd` 与 `addons/game_arena_bridge/` 是平台注入文件，只能调用不能改；扩展时新建脚本包裹它们。
+- 串口参数只能读 `scripts/serial_config.json`；云端凭据不内置，缺失时保持未连接，不要硬编码 host/chip_id。
+- 通道独立：本地串口（Godot↔MCU 控制协议）与云端 MQTT（云端↔桥接）是两个独立通道、互不依赖。给 MCU 的控制命令一律走本地串口（发送调 `GameArenaSerial.send_frame(command, payload)`，接收订阅 `bytes_received` 原始字节流自行按规格 protocol 拆帧校验——骨架只透传字节，结构化 `frame_received` 仅虚拟下位机路径有）；云端 MQTT 业务下行走 `GameArenaCloudTunnel.bypass_received`，只承载云端指令/上报，不要拿它替代 MCU 控制协议。串口未打开/无硬件时云业务下行仍可达游戏；云未配置/未连时本地串口控制照常工作。
+- 透传仅两处耦合：① MCU 上行字节除交付游戏外，经云 UART 通道上行云端（云未连时只交付游戏、云端副本丢弃）；② 云端 UART 下行由桥接中继直写串口到 MCU（游戏不参与转发），串口未开时先排队（上限 64 帧，满则丢最旧）、打开后补发。透传要求两侧就绪。注意初始化顺序：iotcbridge 上下文在串口初始化中完成，脚手架已保证 `GameArenaSerial` 先于 `GameArenaCloudTunnel` 启动，不要改 autoload 顺序或删除串口初始化；只开 `cloud_tunnel` 不开 `local_serial` 时云通道可能因未初始化而连不上，启用云隧道时建议同时启用本地串口模块（无硬件会自动降级虚拟，不影响云业务下行）。
+- 运行时严重错误上报（必须实现）：游戏必须写本地日志（关键错误落盘到本地日志文件，含时间/场景/错误信息，不得只 print 或只留在内存；日志文件必须循环读写、保留上限 10MB，超出滚动覆盖最早内容，绝不能无上限增长撑爆存储），并维护「上次退出状态」标记。启动时做两件事：① 检查上次退出标记——若上次未正常退出或存在未上报的严重错误，读取其错误信息；② 经云端 MQTT 业务通道上报（`GameArenaBridge.sendCloudReport(json)`，需 `cloud_tunnel` 已配置且连接成功，返回 false 时保留标记、下次启动重试，上报成功后清除避免重复上报）。正常退出时清除标记；严重错误发生时先落盘标记与错误信息，再尝试上报或降级，不得吞掉错误。Agent 后续可根据上报到云端的错误信息定位并修复运行时 bug，重新构建发布新版本。
+- OTA（按需能力）：要实现自研游戏的 OTA，必须接入云服务器，并且由项目方部署自己的云服务提供版本分发（新包下载、完整性校验、升级确认、失败回滚）与升级通知；设备端在空闲/维护窗口下载校验后替换并重启验证，失败回滚旧版本。该云服务服务器包有免费的版本可自行部署，项目方在平台上申请接入后即可下载部署自己的云服务，官网 https://www.ccar.fun。平台现有的 Web 分享托管不能代替设备端 OTA。严重错误经 MQTT 实时上报云端后，运营方/Agent 结合本地日志分析修复，构造新版本再经 OTA 下发验证，形成设备故障的实时处理闭环。
+- 无硬件调试用 `GameArenaSerial.simulate_coin()` / `simulate_button()`，不要自撸串口。
+
+## 4. 验收与构建
+
+- 改完代码先 `arena.check`，用它返回的定位逐项修；长任务用 job 句柄轮询，别假设一次调用能等完。
+- 构建真机街机包（Android + IO 板架构，即规格开启 `local_serial`/`cloud_tunnel` 且目标为 Android）时，构建前必须先调 `arena.aar_fetch`：它按本地 Godot 版本从云端下载桥接 AAR 并装配到 `addons/game_arena_bridge/`（生成 `.gdap`，启用 Gradle 构建与桥接插件）。未装配就构建，APK 里只有 GDScript 桩、没有原生串口通道，装上真机台无法与 IO 板通信，只能算虚拟调试包、不能当交付包。已知 Godot 版本未命中已验证矩阵时返回 `unsupported_version`：不要绕过、不要手抄旧 AAR，按错误指引更换 Godot 版本或联系平台方。
+- 试玩不要让用户去开 Godot 编辑器导入工程：先 `arena.build` 构建本机目标（`targets=["windows"]`/`["macos"]`/`["linux"]` 按当前系统选），再 `arena.preview` 默认拉起本机可运行版本（返回 pid 与产物路径），结束用 `arena.preview_stop` 回收；浏览器 Web 试玩才用 `mode="web"`（需先 build web 目标）。
+- 构建用 `arena.build`；Android 需 keystore 环境变量已配好，缺失时按 `check`/构建错误里的指引设置，不要把口令写进 `export_presets.cfg`。
+- keystore 是你（客户）的资产，丢失就无法覆盖升级同一 APK：生成后立刻备份到密码管理器。
+
+## 5. 每轮变更后的代码审查（强制）
+
+每完成一轮功能代码变更（新增/修改脚本、场景、配置、素材接入），**必须执行一次代码审查**，通过后才能进入下一轮或提交；审查不通过先修再继续，禁止攒到最后一次性补。
+
+- 审查范围：本轮 `git diff` 涉及的全部文件，不只看新增文件。
+- 审查方式：优先用你所在客户端的代码审查能力（如 Claude Code 的 `/review`、Codex 的 review 命令）审查本轮 diff；客户端没有该能力时，逐条对照 `AGENTS.md` §14 评审清单人工自查。
+- 必查项（对照 `AGENTS.md`）：
+  - 单一落脚点：同一能力是否只有一处实现，是否复用了平台骨架/autoload，没有平行实现。
+  - 文件职责：命名与内容一致，单文件不超过约 300 行，超了已按职责拆分。
+  - 目录结构：脚本在 `scripts/<子目录>/`、场景在 `scenes/<子目录>/`、素材在 `assets/<role>/`，三个目录根下无散落用户文件。
+  - 错误处理：无吞错、无忽略返回值，失败有降级分支。
+  - 日志：关键失败落盘、循环上限 10MB、无密钥/令牌。
+  - 配置：串口/云参数只读 `*_config.json`，无硬编码地址与凭据。
+  - 契约：未改平台骨架/autoload 签名与配置字段。
+- 审查后必须跑 `arena.check`，`project_layout` 等全部通过；有失败项先修到全绿。
+- 审查结论（通过 / 发现的问题与修复）写进本轮回复，让用户看到改了什么、为什么合规。
+
+## 6. 提交节奏
+
+工程是本地 git 仓库，`arena.*` 工具会在规格确认、素材确认、check 通过、构建成功时自动提交检查点；不要跳过这些节点自己乱提交大快照。推送到远程前先征得用户同意（源码默认不出本机）。
