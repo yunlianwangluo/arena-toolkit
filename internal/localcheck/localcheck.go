@@ -240,6 +240,10 @@ func checkAARAssembly(projectDir string) Check {
 	if _, err := os.Stat(gdap); err != nil {
 		return Check{ID: "aar_assembly", Passed: false, Detail: "硬件模块已启用但桥接 AAR 未装配（先 arena.aar_fetch）"}
 	}
+	// Godot 4.5 的 v1 插件只从 android/plugins/ 扫描；缺这一步 APK 里插件不会注册，真机串口不通。
+	if _, err := os.Stat(filepath.Join(projectDir, "android", "plugins", "game_arena_bridge.gdap")); err != nil {
+		return Check{ID: "aar_assembly", Passed: false, Detail: "桥接插件未复制到 android/plugins/（重新执行 arena.aar_fetch 装配）"}
+	}
 	return Check{ID: "aar_assembly", Passed: true, Detail: "桥接插件已装配"}
 }
 

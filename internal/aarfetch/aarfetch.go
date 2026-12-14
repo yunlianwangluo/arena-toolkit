@@ -121,12 +121,23 @@ func Assemble(projectRoot, aarPath string) error {
 	if err := os.WriteFile(filepath.Join(pluginDir, "game_arena_bridge.gdap"), gdap, 0o644); err != nil {
 		return apierr.Wrap(err, apierr.CodeUnavailable, "write gdap failed")
 	}
+	// Godot 4.5 的 v1 插件从 android/plugins/ 扫描、从 manifest meta-data 注册，
+	// 并把 gdap 复制进 android/plugin_assets 作 APK assets 兜底。
+	if err := godotenv.EnsureBridgePluginFiles(projectRoot); err != nil {
+		return apierr.Wrap(err, apierr.CodeUnavailable, "install bridge plugin files failed")
+	}
+	// 构建模板可能在首次构建时才安装；已存在时立即打补丁，否则由 localbuild 在构建前补。
+	if err := godotenv.ApplyBridgeBuildCompat(projectRoot); err != nil {
+		return apierr.Wrap(err, apierr.CodeUnavailable, "apply bridge build compat failed")
+	}
 	if err := enableAndroidPluginPreset(projectRoot); err != nil {
 		return err
 	}
 	if err := scaffold.RegisterManaged(projectRoot, []string{
 		"addons/game_arena_bridge/game_arena_bridge-release.aar",
 		"addons/game_arena_bridge/game_arena_bridge.gdap",
+		"android/plugins/game_arena_bridge.gdap",
+		"android/plugin_assets/game_arena_bridge.gdap",
 		"export_presets.cfg",
 	}); err != nil {
 		return apierr.Wrap(err, apierr.CodeUnavailable, "register managed aar files failed")
@@ -148,7 +159,7 @@ func enableAndroidPluginPreset(projectRoot string) error {
 	next := enableAndroidPlugin(string(data))
 	if next == string(data) {
 		// 预设已启用或找不到 Android 预设：找不到返回错误，已启用则无变化放行。
-		if !strings.Contains(next, "plugins/game_arena_bridge=true") {
+		if !strings.Contains(next, "plugins/GameArenaBridge=true") {
 			return apierr.Invalid("export_presets.cfg 中未找到 Android 预设")
 		}
 		return nil
@@ -190,7 +201,7 @@ func enableAndroidPlugin(content string) string {
 	if optionsStart < 0 {
 		return content
 	}
-	wanted := []string{"gradle_build/use_gradle_build=true", "plugins/game_arena_bridge=true"}
+	wanted := []string{"gradle_build/use_gradle_build=true", "plugins/GameArenaBridge=true"}
 	present := map[string]bool{}
 	optionsEnd := len(lines)
 	for i := optionsStart + 1; i < len(lines); i++ {
@@ -198,6 +209,12 @@ func enableAndroidPlugin(content string) string {
 		if strings.HasPrefix(trimmed, "[") {
 			optionsEnd = i
 			break
+		}
+		// 旧版装配把插件键写成 gdap 文件名，Godot 只认插件名，需迁移成 plugins/GameArenaBridge。
+		if trimmed == ";   plugins/game_arena_bridge=true" || trimmed == "plugins/game_arena_bridge=true" {
+			lines[i] = "plugins/GameArenaBridge=true"
+			present["plugins/GameArenaBridge=true"] = true
+			continue
 		}
 		for _, key := range wanted {
 			if trimmed == ";   "+key {

@@ -36,6 +36,8 @@ func writeMinimalProject(t *testing.T) string {
 	write("scripts/serial_bridge.gd", "extends Node\n# GameArenaBridge virtual_mcu\n")
 	write("scripts/virtual_mcu.gd", "extends Node\n")
 	write("addons/game_arena_bridge/game_arena_bridge.gdap", "[config]\n")
+	// aar_fetch 会把 gdap 复制到 Godot 4.5 的 v1 插件扫描目录，check 要求两者同时存在。
+	write("android/plugins/game_arena_bridge.gdap", "[config]\n")
 	spec := map[string]any{"modules": map[string]any{"local_serial": true}}
 	specBytes, _ := json.Marshal(spec)
 	specHash, _ := canonical.HashSpecJSON(specBytes)

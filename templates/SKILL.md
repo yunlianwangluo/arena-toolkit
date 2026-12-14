@@ -109,6 +109,13 @@ description: 在本地 Godot 工程中开发真实机台街机游戏：先拉取
 
 - 改完代码先 `arena.check`，用它返回的定位逐项修；长任务用 job 句柄轮询，别假设一次调用能等完。
 - 构建真机街机包（Android + IO 板架构，即规格开启 `local_serial`/`cloud_tunnel` 且目标为 Android）时，构建前必须先调 `arena.aar_fetch`：它按本地 Godot 版本从云端下载桥接 AAR 并装配到 `addons/game_arena_bridge/`（生成 `.gdap`，启用 Gradle 构建与桥接插件）。未装配就构建，APK 里只有 GDScript 桩、没有原生串口通道，装上真机台无法与 IO 板通信，只能算虚拟调试包、不能当交付包。已知 Godot 版本未命中已验证矩阵时返回 `unsupported_version`：不要绕过、不要手抄旧 AAR，按错误指引更换 Godot 版本或联系平台方。
+- **桥接 AAR 装配硬性要求（Godot 4.5 + 平台 fat AAR，缺一真机串口不通）**：平台 AAR 是 fat AAR，自带 `kotlin-stdlib 1.8.22`；Godot 4.5 的 Gradle 构建也带 `kotlin-stdlib 2.1.20`，两者同时进包会报 `Duplicate class kotlin.time.*` 等重复类错误。装配时必须同时满足以下五条，`arena.aar_fetch` 应自动完成，手工装配时逐条核对：
+  1. **排除 Godot 侧 kotlin-stdlib**：`android/build/build.gradle` 顶部加 `configurations.all { exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib'; exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'; exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8' }`，保留 AAR 自带的 1.8.22；不要反过来排除 AAR 的 kotlin。
+  2. **gdap 放对目录**：Godot 4.5 的 v1 插件扫描目录是 `android/plugins/`，不是 `addons/`；gdap 必须复制到 `android/plugins/game_arena_bridge.gdap`。
+  3. **预设键名用插件名**：`export_presets.cfg` 写 `plugins/GameArenaBridge=true`（gdap 的 `name` 字段），不是 `plugins/game_arena_bridge=true`。
+  4. **manifest 加 v1 注册元数据**：`android/build/AndroidManifest.xml` 的 `<application>` 内加 `<meta-data android:name="org.godotengine.plugin.v1.GameArenaBridge" android:value="com.gamearena.bridge.GameArenaBridge" />`；Godot 4.5 的 `GodotPluginRegistry` 只读 manifest meta-data，不读 assets 里的 gdap。
+  5. **gdap 进 APK assets**：`android/build/build.gradle` 的 `sourceSets.main.assets.srcDirs` 加上 `'../plugin_assets'`，把 gdap 打进 APK assets 做兜底。
+  以上五条缺一，APK 里要么没有原生串口通道，要么插件不注册，真机台投币/按键全部无响应；只改 `addons/` 和 `plugins/game_arena_bridge=true` 是装不上的。
 - 试玩不要让用户去开 Godot 编辑器导入工程：先 `arena.build` 构建本机目标（`targets=["windows"]`/`["macos"]`/`["linux"]` 按当前系统选），再 `arena.preview` 默认拉起本机可运行版本（返回 pid 与产物路径），结束用 `arena.preview_stop` 回收；浏览器 Web 试玩才用 `mode="web"`（需先 build web 目标）。
 - 构建用 `arena.build`；Android 需 keystore 环境变量已配好，缺失时按 `check`/构建错误里的指引设置，不要把口令写进 `export_presets.cfg`。
 - keystore 是你（客户）的资产，丢失就无法覆盖升级同一 APK：生成后立刻备份到密码管理器。
