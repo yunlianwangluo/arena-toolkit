@@ -99,7 +99,7 @@ func (s *Service) LoadSpec() (SpecEnvelope, error) {
 }
 
 func (s *Service) saveSpec(env SpecEnvelope) error {
-	hash, err := canonical.HashValue(env.Spec)
+	hash, err := canonical.HashValue(canonical.StripDeployHardware(env.Spec))
 	if err != nil {
 		return apierr.Wrap(err, apierr.CodeUnavailable, "hash spec failed")
 	}

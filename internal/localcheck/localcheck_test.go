@@ -37,7 +37,8 @@ func writeMinimalProject(t *testing.T) string {
 	write("scripts/virtual_mcu.gd", "extends Node\n")
 	write("addons/game_arena_bridge/game_arena_bridge.gdap", "[config]\n")
 	spec := map[string]any{"modules": map[string]any{"local_serial": true}}
-	specHash, _ := canonical.HashValue(spec)
+	specBytes, _ := json.Marshal(spec)
+	specHash, _ := canonical.HashSpecJSON(specBytes)
 	specEnv, _ := json.Marshal(map[string]any{"spec_version": 1, "hash": specHash, "spec": spec})
 	write(".game-arena/spec.json", string(specEnv))
 	resHash, _ := canonical.HashJSON([]byte("[]"))
@@ -64,6 +65,32 @@ func TestLocalCheckAllPass(t *testing.T) {
 	}
 	if len(checks) != 9 {
 		t.Fatalf("expected 9 checks, got %d", len(checks))
+	}
+}
+
+// TestLocalCheckSyncHashesIgnoresDeployFields 验证本地改硬件部署字段（端口/波特率）
+// 不触发规格对账红灯：部署真值不进对账哈希，契约面漂移才红。
+func TestLocalCheckSyncHashesIgnoresDeployFields(t *testing.T) {
+	root := writeMinimalProject(t)
+	spec := map[string]any{
+		"modules":  map[string]any{"local_serial": true},
+		"hardware": map[string]any{"serial": map[string]any{"port": "ttyS0", "baud_rate": 115200}},
+	}
+	specBytes, _ := json.Marshal(spec)
+	specHash, _ := canonical.HashSpecJSON(specBytes)
+	write := func() {
+		env, _ := json.Marshal(map[string]any{"spec_version": 1, "hash": specHash, "spec": spec})
+		if err := os.WriteFile(filepath.Join(root, ".game-arena", "spec.json"), env, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	spec["hardware"].(map[string]any)["serial"] = map[string]any{"port": "ttyS2", "baud_rate": 38400}
+	write()
+	runner := localcheck.New(testfake.Godot(t))
+	checks := runner.Run(context.Background(), root)
+	if got := checkByID(checks, "sync_hashes"); !got.Passed {
+		t.Fatalf("deploy-only change must keep sync green: %s", got.Detail)
 	}
 }
 

@@ -32,3 +32,29 @@ func TestHashKeyOrderInsensitive(t *testing.T) {
 		t.Fatalf("empty hash mismatch: %s vs %s", empty, wantEmpty)
 	}
 }
+
+// TestHashSpecIgnoresDeployFields 验证硬件部署段不进规格对账哈希：
+// 只差 serial/cloud_tunnel 部署值的两份规格必须同哈希，玩法字段差异必须异哈希。
+func TestHashSpecIgnoresDeployFields(t *testing.T) {
+	base := `{"title":"T","hardware":{"serial":{"port":"ttyS0","baud_rate":115200},"cloud_tunnel":{"host":"","port":0}},"scoring":{"relic":100}}`
+	deployChanged := `{"title":"T","hardware":{"serial":{"port":"ttyS2","baud_rate":38400},"cloud_tunnel":{"host":"mqttx.example.com","port":1883}},"scoring":{"relic":100}}`
+	playChanged := `{"title":"T","hardware":{"serial":{"port":"ttyS2","baud_rate":38400},"cloud_tunnel":{"host":"mqttx.example.com","port":1883}},"scoring":{"relic":200}}`
+	hBase, err := canonical.HashSpecJSON([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hDeploy, err := canonical.HashSpecJSON([]byte(deployChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hPlay, err := canonical.HashSpecJSON([]byte(playChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hBase != hDeploy {
+		t.Fatalf("deploy-only change must keep hash: base=%s deploy=%s", hBase, hDeploy)
+	}
+	if hBase == hPlay {
+		t.Fatalf("gameplay change must change hash: base=%s play=%s", hBase, hPlay)
+	}
+}

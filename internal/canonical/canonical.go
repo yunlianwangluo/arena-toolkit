@@ -22,6 +22,43 @@ func HashValue(value any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// StripDeployHardware 返回剔除硬件部署段（hardware.serial/cloud_tunnel）的规格副本。
+// 部署真值（端口、波特率、云地址）是设备级配置、不进规格对账哈希：本地改即生效，
+// 不触发 spec_push 重新登记；玩法与模块开关等契约面仍在哈希内。
+func StripDeployHardware(values map[string]any) map[string]any {
+	out := make(map[string]any, len(values))
+	for k, v := range values {
+		out[k] = v
+	}
+	if hw, ok := out["hardware"].(map[string]any); ok {
+		clone := make(map[string]any, len(hw))
+		for k, v := range hw {
+			if k == "serial" || k == "cloud_tunnel" {
+				continue
+			}
+			clone[k] = v
+		}
+		if len(clone) == 0 {
+			delete(out, "hardware")
+		} else {
+			out["hardware"] = clone
+		}
+	}
+	return out
+}
+
+// HashSpecJSON 对规格 JSON 计算对账哈希（硬件部署段剔除后）。
+func HashSpecJSON(raw []byte) (string, error) {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Errorf("decode canonical json: %w", err)
+	}
+	if m, ok := value.(map[string]any); ok {
+		value = StripDeployHardware(m)
+	}
+	return HashValue(value)
+}
+
 // HashJSON 对原始 JSON 字节计算规范哈希（键序不敏感）。
 // 解码口径与服务端一致（普通 float64，不用 UseNumber），保证两侧哈希相等。
 func HashJSON(raw []byte) (string, error) {

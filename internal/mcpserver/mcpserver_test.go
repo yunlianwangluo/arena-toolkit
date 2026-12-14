@@ -82,7 +82,7 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 			Spec        map[string]any `json:"spec"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		currentHash, _ := canonical.HashValue(fc.spec)
+		currentHash, _ := canonical.HashValue(canonical.StripDeployHardware(fc.spec))
 		if req.BaseVersion != fc.specVersion || req.BaseHash != currentHash {
 			write(w, http.StatusConflict, map[string]any{
 				"error":           map[string]string{"code": "conflict", "message": "stale"},
@@ -93,7 +93,7 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 		}
 		fc.spec = req.Spec
 		fc.specVersion++
-		newHash, _ := canonical.HashValue(fc.spec)
+		newHash, _ := canonical.HashValue(canonical.StripDeployHardware(fc.spec))
 		write(w, http.StatusOK, map[string]any{"spec_version": fc.specVersion, "hash": newHash})
 	}))
 	mux.HandleFunc("GET /api/game/projects/p1/resources", authed(func(w http.ResponseWriter, r *http.Request) {

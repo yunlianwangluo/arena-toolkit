@@ -199,7 +199,7 @@ func checkSyncHashes(projectDir string) Check {
 		return Check{ID: "sync_hashes", Passed: false, Detail: "spec.json 损坏：" + err.Error()}
 	}
 	if env.Hash != "" && len(env.Spec) > 0 {
-		hash, err := canonical.HashJSON(env.Spec)
+		hash, err := canonical.HashSpecJSON(env.Spec)
 		if err != nil || hash != env.Hash {
 			return Check{ID: "sync_hashes", Passed: false, Detail: "spec.json 内容哈希与信封不一致"}
 		}
