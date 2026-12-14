@@ -63,34 +63,33 @@ func TestLocalCheckAllPass(t *testing.T) {
 	if !localcheck.AllPassed(checks) {
 		t.Fatalf("expected all passed, got %+v", checks)
 	}
-	if len(checks) != 9 {
-		t.Fatalf("expected 9 checks, got %d", len(checks))
+	if len(checks) != 8 {
+		t.Fatalf("expected 8 checks, got %d", len(checks))
 	}
 }
 
-// TestLocalCheckSyncHashesIgnoresDeployFields 验证本地改硬件部署字段（端口/波特率）
-// 不触发规格对账红灯：部署真值不进对账哈希，契约面漂移才红。
-func TestLocalCheckSyncHashesIgnoresDeployFields(t *testing.T) {
+// TestLocalCheckHasNoSyncHashGate 验证同步哈希不在本地门禁内：spec 内容已改、
+// 信封哈希过期（未 push）时 check 仍全过，不设 sync_hashes 项。
+// 哈希只在 spec_push 时做乐观并发冲突检测，不拦本地开发与构建。
+func TestLocalCheckHasNoSyncHashGate(t *testing.T) {
 	root := writeMinimalProject(t)
-	spec := map[string]any{
-		"modules":  map[string]any{"local_serial": true},
-		"hardware": map[string]any{"serial": map[string]any{"port": "ttyS0", "baud_rate": 115200}},
+	env, _ := json.Marshal(map[string]any{
+		"spec_version": 1,
+		"hash":         "stale-hash-not-matching-content",
+		"spec":         map[string]any{"modules": map[string]any{"local_serial": true}, "title": "改过的规格"},
+	})
+	if err := os.WriteFile(filepath.Join(root, ".game-arena", "spec.json"), env, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	specBytes, _ := json.Marshal(spec)
-	specHash, _ := canonical.HashSpecJSON(specBytes)
-	write := func() {
-		env, _ := json.Marshal(map[string]any{"spec_version": 1, "hash": specHash, "spec": spec})
-		if err := os.WriteFile(filepath.Join(root, ".game-arena", "spec.json"), env, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write()
-	spec["hardware"].(map[string]any)["serial"] = map[string]any{"port": "ttyS2", "baud_rate": 38400}
-	write()
 	runner := localcheck.New(testfake.Godot(t))
 	checks := runner.Run(context.Background(), root)
-	if got := checkByID(checks, "sync_hashes"); !got.Passed {
-		t.Fatalf("deploy-only change must keep sync green: %s", got.Detail)
+	for _, c := range checks {
+		if c.ID == "sync_hashes" {
+			t.Fatalf("sync_hashes gate must not exist: %+v", c)
+		}
+	}
+	if !localcheck.AllPassed(checks) {
+		t.Fatalf("stale envelope hash must not fail local check: %+v", checks)
 	}
 }
 

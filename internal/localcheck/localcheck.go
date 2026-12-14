@@ -1,6 +1,8 @@
 // Package localcheck 是 execution-service acceptance 五项机器验收的本地移植
-// （schema v1 §2.7），外加四项本地一致性检查。移植时去掉沙箱根约束（本地工程
+// （schema v1 §2.7），外加三项本地一致性检查。移植时去掉沙箱根约束（本地工程
 // 路径由调用方显式给出），Godot 子进程超时口径保持 2 分钟。
+// 规格/资源同步哈希不在本地门禁内：本地改动未 push 只表示云端参照过期，
+// 不拦本地构建与运行；哈希仅在 push 时做乐观并发冲突检测。
 package localcheck
 
 import (
@@ -52,7 +54,6 @@ func (r *Runner) Run(ctx context.Context, projectDir string) []Check {
 		r.checkScriptsParse(ctx, projectDir),
 		checkExportPreset(projectDir),
 		checkSerialSkeleton(projectDir),
-		checkSyncHashes(projectDir),
 		checkManifestFiles(projectDir),
 		checkAARAssembly(projectDir),
 	}
@@ -182,47 +183,6 @@ func checkSerialSkeleton(projectDir string) Check {
 		return Check{ID: "serial_init", Passed: false, Detail: "串口骨架未注册为 autoload"}
 	}
 	return Check{ID: "serial_init", Passed: true, Detail: "串口骨架已注册并带虚拟下位机降级"}
-}
-
-// checkSyncHashes 校验 .game-arena/spec.json 与 resources.json 信封哈希与内容一致。
-func checkSyncHashes(projectDir string) Check {
-	type envelope struct {
-		Hash string          `json:"hash"`
-		Spec json.RawMessage `json:"spec"`
-	}
-	specData, err := os.ReadFile(filepath.Join(projectDir, ".game-arena", "spec.json"))
-	if err != nil {
-		return Check{ID: "sync_hashes", Passed: false, Detail: "缺少 .game-arena/spec.json（先 arena init 或 spec 同步）"}
-	}
-	var env envelope
-	if err := json.Unmarshal(specData, &env); err != nil {
-		return Check{ID: "sync_hashes", Passed: false, Detail: "spec.json 损坏：" + err.Error()}
-	}
-	if env.Hash != "" && len(env.Spec) > 0 {
-		hash, err := canonical.HashSpecJSON(env.Spec)
-		if err != nil || hash != env.Hash {
-			return Check{ID: "sync_hashes", Passed: false, Detail: "spec.json 内容哈希与信封不一致"}
-		}
-	}
-	type resEnvelope struct {
-		Hash  string          `json:"hash"`
-		Items json.RawMessage `json:"items"`
-	}
-	resData, err := os.ReadFile(filepath.Join(projectDir, ".game-arena", "resources.json"))
-	if err != nil {
-		return Check{ID: "sync_hashes", Passed: false, Detail: "缺少 .game-arena/resources.json"}
-	}
-	var resEnv resEnvelope
-	if err := json.Unmarshal(resData, &resEnv); err != nil {
-		return Check{ID: "sync_hashes", Passed: false, Detail: "resources.json 损坏：" + err.Error()}
-	}
-	if resEnv.Hash != "" && len(resEnv.Items) > 0 {
-		hash, err := canonical.HashJSON(resEnv.Items)
-		if err != nil || hash != resEnv.Hash {
-			return Check{ID: "sync_hashes", Passed: false, Detail: "resources.json 内容哈希与信封不一致"}
-		}
-	}
-	return Check{ID: "sync_hashes", Passed: true, Detail: "spec/resources 本地哈希一致"}
 }
 
 // checkManifestFiles 校验 assets/manifest.json 登记的每个文件存在且哈希一致。
