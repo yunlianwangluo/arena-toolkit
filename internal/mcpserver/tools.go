@@ -25,6 +25,7 @@ import (
 	"github.com/gamearena/arena-toolkit/internal/jobs"
 	"github.com/gamearena/arena-toolkit/internal/localbuild"
 	"github.com/gamearena/arena-toolkit/internal/localcheck"
+	"github.com/gamearena/arena-toolkit/internal/orientation"
 	"github.com/gamearena/arena-toolkit/internal/scaffold"
 )
 
@@ -255,6 +256,14 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 		}
 	}
 
+	// 屏幕方向硬参数：显式入参优先，其次本地规格，最后按模板名推断，缺省横屏并告警。
+	// 这里不静默默认：缺省时把“须先与用户确认横竖屏”写进 warnings，Agent 必须补确认后再同步规格。
+	orientationValue, orientationWarnings, orientationErr := s.resolveOrientation(root, args, templateName)
+	if orientationErr != nil {
+		return nil, orientationErr
+	}
+	warnings = append(warnings, orientationWarnings...)
+
 	projectID := argString(args, "project_id")
 	if projectID == "" {
 		godotVersion := godotenv.Discover().Version
@@ -267,7 +276,7 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 	}
 
 	result, err := scaffold.Write(scaffold.Options{
-		Root: root, ProjectName: name, LocalSerial: localSerial, CloudTunnel: cloudTunnel,
+		Root: root, ProjectName: name, LocalSerial: localSerial, CloudTunnel: cloudTunnel, Orientation: orientationValue,
 	})
 	if err != nil {
 		return nil, err
@@ -291,12 +300,43 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 		"project_root":    result.Root,
 		"files":           result.Files,
 		"git_initialized": result.GitInitialized,
+		"orientation":     result.Orientation,
 		"environment":     result.Environment,
 	}
 	if len(result.Warnings) > 0 {
 		out["warnings"] = result.Warnings
 	}
 	return out, nil
+}
+
+// resolveOrientation 解析屏幕方向硬参数（显式 > 本地规格 > 模板推断 > 横屏兜底）。
+// 兜底与推断都记 warnings，要求 Agent 补用户确认后同步规格，不静默当已确认用。
+func (s *Server) resolveOrientation(root string, args map[string]any, templateName string) (string, []string, error) {
+	explicit := firstNonEmpty(argString(args, "orientation"), argString(args, "presentation_orientation"))
+	if explicit != "" {
+		normalized, err := orientation.Normalize(explicit)
+		if err != nil {
+			return "", nil, apierr.Invalid(err.Error())
+		}
+		return normalized, nil, nil
+	}
+	if env, err := s.syncFor(root).LoadSpec(); err == nil && env.Spec != nil {
+		specOrientation, err := orientation.ParseSpecOrientation(env.Spec)
+		if err != nil {
+			return "", nil, apierr.Invalid(err.Error())
+		}
+		if specOrientation != "" {
+			return specOrientation, nil, nil
+		}
+	}
+	if inferred := orientation.FromTemplate(templateName); inferred != "" {
+		return inferred, []string{
+			"未显式传入 orientation，已按模板名推断为" + inferred + "，请先与用户确认横竖屏并同步规格",
+		}, nil
+	}
+	return orientation.Landscape, []string{
+		"未确认屏幕方向，已按横屏（1280x720）兜底生成工程；请先与用户确认横竖屏，再按确认值 spec_push 同步规格并 arena.check 复核",
+	}, nil
 }
 
 // commitCheckpoint 提交本地 git 检查点；失败记到 stderr 并继续（stdio 模式下 stdout 是协议通道不可写）。

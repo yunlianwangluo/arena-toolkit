@@ -65,8 +65,8 @@ func TestLocalCheckAllPass(t *testing.T) {
 	if !localcheck.AllPassed(checks) {
 		t.Fatalf("expected all passed, got %+v", checks)
 	}
-	if len(checks) != 8 {
-		t.Fatalf("expected 8 checks, got %d", len(checks))
+	if len(checks) != 9 {
+		t.Fatalf("expected 9 checks, got %d", len(checks))
 	}
 }
 
@@ -193,5 +193,54 @@ func TestLocalCheckScriptErrorAndMissingScene(t *testing.T) {
 	checks = runnerNoGodot.Run(context.Background(), root)
 	if c := checkByID(checks, "scripts_parse"); c.Passed {
 		t.Fatalf("expected scripts_parse fail without godot, got %+v", checks)
+	}
+}
+
+func TestLocalCheckOrientationConsistency(t *testing.T) {
+	writeDisplay := func(t *testing.T, root, width, height, handheld string) {
+		t.Helper()
+		full := filepath.Join(root, "project.godot")
+		data, _ := os.ReadFile(full)
+		block := "\n[display]\n\nwindow/size/viewport_width=" + width + "\nwindow/size/viewport_height=" + height + "\nwindow/stretch/mode=\"canvas_items\"\nwindow/stretch/aspect=\"keep\"\nwindow/handheld/orientation=" + handheld + "\n"
+		if err := os.WriteFile(full, append(data, block...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 规格口径缺省时不设门禁：工程缺 [display] 不判负。
+	root := writeMinimalProject(t)
+	c := checkByID(localcheck.New(testfake.Godot(t)).Run(context.Background(), root), "orientation_consistency")
+	if !c.Passed {
+		t.Fatalf("expected orientation skip pass without spec orientation: %+v", c)
+	}
+	// 规格竖屏 + 工程横屏：判负并指出不一致。
+	root = writeMinimalProject(t)
+	env, _ := json.Marshal(map[string]any{
+		"spec_version": 1,
+		"hash":         "test",
+		"spec":         map[string]any{"modules": map[string]any{"local_serial": true}, "presentation.orientation": "竖屏"},
+	})
+	if err := os.WriteFile(filepath.Join(root, ".game-arena", "spec.json"), env, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeDisplay(t, root, "1280", "720", "0")
+	c = checkByID(localcheck.New(testfake.Godot(t)).Run(context.Background(), root), "orientation_consistency")
+	if c.Passed || !strings.Contains(c.Detail, "portrait") {
+		t.Fatalf("expected orientation mismatch fail for portrait spec vs landscape display: %+v", c)
+	}
+	// 规格竖屏 + 工程竖屏：通过。
+	writeDisplay2 := func() {
+		full := filepath.Join(root, "project.godot")
+		data, _ := os.ReadFile(full)
+		// 把上一次的 display 块整体重写为竖屏（直接重写工程文件更稳，避免重复键叠加）。
+		content := "config_version=5\n\n[application]\nrun/main_scene=\"res://main.tscn\"\n\n[autoload]\nGameArenaSerial=\"*res://scripts/serial_bridge.gd\"\n\n[display]\n\nwindow/size/viewport_width=720\nwindow/size/viewport_height=1280\nwindow/stretch/mode=\"canvas_items\"\nwindow/stretch/aspect=\"keep\"\nwindow/handheld/orientation=1\n"
+		_ = data
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeDisplay2()
+	c = checkByID(localcheck.New(testfake.Godot(t)).Run(context.Background(), root), "orientation_consistency")
+	if !c.Passed {
+		t.Fatalf("expected orientation pass for portrait spec vs portrait display: %+v", c)
 	}
 }

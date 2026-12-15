@@ -38,6 +38,12 @@ func TestWriteScaffold(t *testing.T) {
 	if !strings.Contains(string(project), "GameArenaSerial=") || !strings.Contains(string(project), "GameArenaCloudTunnel=") {
 		t.Fatalf("autoload registrations missing:\n%s", project)
 	}
+	// 缺省方向横屏落盘 [display] 1280x720/orientation=0（未显式确认时的兜底）。
+	for _, want := range []string{"window/size/viewport_width=1280", "window/size/viewport_height=720", "window/handheld/orientation=0"} {
+		if !strings.Contains(string(project), want) {
+			t.Fatalf("default landscape display missing %s:\n%s", want, project)
+		}
+	}
 	serial, _ := os.ReadFile(filepath.Join(root, "scripts", "serial_config.json"))
 	var serialCfg map[string]any
 	if err := json.Unmarshal(serial, &serialCfg); err != nil {
@@ -76,5 +82,32 @@ func TestWriteScaffold(t *testing.T) {
 	}
 	if len(result.Files) == 0 {
 		t.Fatal("result files empty")
+	}
+}
+
+func TestWriteScaffoldPortraitOrientation(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root := filepath.Join(t.TempDir(), "game")
+	result, err := scaffold.Write(scaffold.Options{
+		Root: root, ProjectName: "竖屏游戏", Orientation: "竖屏", LocalSerial: false, CloudTunnel: false,
+	})
+	if err != nil {
+		t.Fatalf("write scaffold portrait: %v", err)
+	}
+	if result.Orientation != "portrait" {
+		t.Fatalf("orientation got %q want portrait", result.Orientation)
+	}
+	project, _ := os.ReadFile(filepath.Join(root, "project.godot"))
+	for _, want := range []string{"window/size/viewport_width=720", "window/size/viewport_height=1280", "window/handheld/orientation=1"} {
+		if !strings.Contains(string(project), want) {
+			t.Fatalf("portrait display missing %s:\n%s", want, project)
+		}
+	}
+	if _, err := scaffold.Write(scaffold.Options{
+		Root: filepath.Join(t.TempDir(), "bad"), ProjectName: "坏方向", Orientation: "diagonal", LocalSerial: false, CloudTunnel: false,
+	}); err == nil {
+		t.Fatal("expected invalid orientation to be rejected")
 	}
 }

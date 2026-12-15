@@ -543,3 +543,54 @@ func TestPreviewWebMode(t *testing.T) {
 	}
 	callOK(t, srv, "arena.preview_stop", map[string]any{"session_id": out["session_id"]})
 }
+
+func TestMCPInitOrientationHardParam(t *testing.T) {
+	// 竖屏显式确认：落盘 720x1280/orientation=1。竖屏模板不传 orientation 时按模板推断并告警。
+	srv := newTestServer(t, filepath.Join(t.TempDir(), "server-root"))
+	root := filepath.Join(t.TempDir(), "game")
+	out := callOK(t, srv, "arena.init", map[string]any{
+		"project_root": root, "name": "竖屏游戏", "template": "益智消除类", "orientation": "竖屏",
+		"local_serial": true, "cloud_tunnel": false,
+	})
+	if out["orientation"] != "portrait" {
+		t.Fatalf("orientation got %v want portrait", out["orientation"])
+	}
+	project, _ := os.ReadFile(filepath.Join(root, "project.godot"))
+	for _, want := range []string{"window/size/viewport_width=720", "window/handheld/orientation=1"} {
+		if !strings.Contains(string(project), want) {
+			t.Fatalf("portrait display missing %s:\n%s", want, project)
+		}
+	}
+	// 未确认时回退横屏并告警，Agent 必须补确认（不静默当已确认）。
+	root2 := filepath.Join(t.TempDir(), "game2")
+	out2 := callOK(t, srv, "arena.init", map[string]any{
+		"project_root": root2, "name": "未确认游戏", "local_serial": false, "cloud_tunnel": false,
+	})
+	if out2["orientation"] != "landscape" {
+		t.Fatalf("fallback orientation got %v want landscape", out2["orientation"])
+	}
+	foundConfirm := false
+	switch warnings := out2["warnings"].(type) {
+	case []string:
+		for _, w := range warnings {
+			if strings.Contains(w, "确认横竖屏") {
+				foundConfirm = true
+			}
+		}
+	case []any:
+		for _, w := range warnings {
+			if s, ok := w.(string); ok && strings.Contains(s, "确认横竖屏") {
+				foundConfirm = true
+			}
+		}
+	}
+	if !foundConfirm {
+		t.Fatalf("expected unconfirmed orientation warning, got %v", out2["warnings"])
+	}
+	// 非法方向直接拒绝。
+	if _, err := srv.CallTool("arena.init", map[string]any{
+		"project_root": filepath.Join(t.TempDir(), "bad"), "name": "坏方向", "orientation": "diagonal",
+	}); err == nil || !strings.Contains(err.Error(), "屏幕方向只能填") {
+		t.Fatalf("expected invalid orientation rejection, got %v", err)
+	}
+}

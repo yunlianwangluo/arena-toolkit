@@ -22,9 +22,10 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "arena.init",
-			"description": "初始化本地 Godot 工程脚手架（规范文件、骨架、导出预设、git），并登记云端项目取 project_id（离线时本地先行）。",
+			"description": "初始化本地 Godot 工程脚手架（规范文件、骨架、导出预设、git），并登记云端项目取 project_id（离线时本地先行）。orientation 为屏幕方向硬参数（横屏/竖屏），须先与用户确认再传入，落盘为 project.godot [display] 与 Android 方向锁；模板名带方向时可推断，未显式传入时回退横屏并告警。",
 			"inputSchema": obj(map[string]any{
 				"project_id": projectID, "name": str, "template": str, "project_root": projectRoot,
+				"orientation": map[string]any{"type": "string", "enum": []string{"landscape", "portrait", "横屏", "竖屏"}, "description": "屏幕方向硬参数：横屏或竖屏，须先与用户确认"},
 				"local_serial": map[string]any{"type": "boolean"}, "cloud_tunnel": map[string]any{"type": "boolean"},
 			}),
 		},

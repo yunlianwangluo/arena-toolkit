@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gamearena/arena-toolkit/internal/canonical"
+	"github.com/gamearena/arena-toolkit/internal/orientation"
 )
 
 // Check 单项验收结果（字段与服务端 acceptance 五项同名同口径）。
@@ -53,6 +55,7 @@ func (r *Runner) Run(ctx context.Context, projectDir string) []Check {
 		checkProjectLayout(projectDir),
 		r.checkScriptsParse(ctx, projectDir),
 		checkExportPreset(projectDir),
+		checkOrientationConsistency(projectDir),
 		checkSerialSkeleton(projectDir),
 		checkManifestFiles(projectDir),
 		checkAARAssembly(projectDir),
@@ -157,6 +160,65 @@ func checkExportPreset(projectDir string) Check {
 		return Check{ID: "export_ok", Passed: false, Detail: "导出预设缺少 Android 平台"}
 	}
 	return Check{ID: "export_ok", Passed: true, Detail: "导出预设可用"}
+}
+
+// checkOrientationConsistency 校验屏幕方向硬参数的一致性：规格书 presentation.orientation
+// 必须与 project.godot [display] 的视口宽高和 Android 方向锁一致。
+// 规格未填方向时跳过（脚手架阶段规格允许为空，填规格后按规格校验）；工程缺少 [display] 时判负，
+// 避免规格确认了横竖屏却没有落到真机显示上。
+func checkOrientationConsistency(projectDir string) Check {
+	specOrientation := ""
+	if data, err := os.ReadFile(filepath.Join(projectDir, ".game-arena", "spec.json")); err == nil {
+		var env struct {
+			Spec map[string]any `json:"spec"`
+		}
+		if json.Unmarshal(data, &env) == nil && env.Spec != nil {
+			normalized, err := orientation.ParseSpecOrientation(env.Spec)
+			if err != nil {
+				return Check{ID: "orientation_consistency", Passed: false, Detail: "规格书方向不合法：" + err.Error()}
+			}
+			specOrientation = normalized
+		}
+	}
+	if specOrientation == "" {
+		return Check{ID: "orientation_consistency", Passed: true, Detail: "规格未填方向，跳过屏幕方向一致性校验"}
+	}
+	project, err := os.ReadFile(filepath.Join(projectDir, "project.godot"))
+	if err != nil {
+		return Check{ID: "orientation_consistency", Passed: false, Detail: "无法读取 project.godot"}
+	}
+	width, height, handheld, found := parseDisplaySize(string(project))
+	wantWidth, wantHeight, wantHandheld := orientation.Viewport(specOrientation)
+	if !found {
+		return Check{ID: "orientation_consistency", Passed: false, Detail: fmt.Sprintf("规格方向为 %s，但 project.godot 缺少 [display] 视口/方向配置，请重新 arena.init 并传入 orientation", specOrientation)}
+	}
+	if width != wantWidth || height != wantHeight || handheld != wantHandheld {
+		return Check{ID: "orientation_consistency", Passed: false, Detail: fmt.Sprintf("规格方向为 %s（%dx%d/orientation=%d），与工程显示不一致（%dx%d/orientation=%d），请按确认方向重新 arena.init 或修正 project.godot [display]", specOrientation, wantWidth, wantHeight, wantHandheld, width, height, handheld)}
+	}
+	return Check{ID: "orientation_consistency", Passed: true, Detail: fmt.Sprintf("屏幕方向一致：%s（%dx%d）", specOrientation, width, height)}
+}
+
+// parseDisplaySize 解析 project.godot [display] 的视口宽高与方向锁。
+func parseDisplaySize(content string) (width, height, handheld int, found bool) {
+	keys := map[string]int{}
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "window/size/viewport_width=") ||
+			strings.HasPrefix(line, "window/size/viewport_height=") ||
+			strings.HasPrefix(line, "window/handheld/orientation=") {
+			key, value, _ := strings.Cut(line, "=")
+			if n, err := strconv.Atoi(strings.TrimSpace(strings.Trim(value, "\""))); err == nil {
+				keys[strings.TrimSpace(key)] = n
+			}
+		}
+	}
+	width, okW := keys["window/size/viewport_width"]
+	height, okH := keys["window/size/viewport_height"]
+	handheld, okO := keys["window/handheld/orientation"]
+	if !okW || !okH || !okO {
+		return 0, 0, 0, false
+	}
+	return width, height, handheld, true
 }
 
 // checkSerialSkeleton 与服务端同口径：未启用串口模块时直接通过。

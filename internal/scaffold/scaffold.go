@@ -15,6 +15,7 @@ import (
 	"github.com/gamearena/arena-toolkit/internal/apierr"
 	"github.com/gamearena/arena-toolkit/internal/canonical"
 	"github.com/gamearena/arena-toolkit/internal/godotenv"
+	"github.com/gamearena/arena-toolkit/internal/orientation"
 	"github.com/gamearena/arena-toolkit/templates"
 )
 
@@ -24,6 +25,7 @@ type Options struct {
 	ProjectName    string
 	LocalSerial    bool
 	CloudTunnel    bool
+	Orientation    string // 屏幕方向硬参数：landscape/portrait（见 orientation 归一化）；空按横屏兜底
 	Serial         map[string]any // 串口五项（缺省协议默认）
 	CloudTunnelCfg map[string]any
 }
@@ -33,6 +35,7 @@ type Result struct {
 	Root           string          `json:"project_root"`
 	Files          []string        `json:"files"`
 	GitInitialized bool            `json:"git_initialized"`
+	Orientation    string          `json:"orientation"`
 	Environment    godotenv.Report `json:"environment"`
 	Warnings       []string        `json:"warnings,omitempty"`
 }
@@ -49,6 +52,9 @@ type platformManifest struct {
 
 // Write 写脚手架并初始化 git。git 缺失时在写任何文件前返回 unavailable。
 func Write(opts Options) (Result, error) {
+	if _, err := orientation.Normalize(opts.Orientation); err != nil {
+		return Result{}, apierr.Invalid(err.Error())
+	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return Result{}, apierr.Unavailable("未找到 git，无法初始化本地工程版本管理").
 			WithDetails(map[string]any{"hint": godotenv.GitInstallHint()})
@@ -156,7 +162,11 @@ func Write(opts Options) (Result, error) {
 	}
 
 	report := godotenv.Discover()
-	result := Result{Root: root, Files: managed, GitInitialized: gitInit, Environment: report}
+	resolvedOrientation, _ := orientation.Normalize(opts.Orientation)
+	if resolvedOrientation == "" {
+		resolvedOrientation = orientation.Landscape
+	}
+	result := Result{Root: root, Files: managed, GitInitialized: gitInit, Orientation: resolvedOrientation, Environment: report}
 	if !report.Found {
 		result.Warnings = append(result.Warnings, "未探测到 Godot："+report.Hint)
 	}
@@ -289,6 +299,9 @@ func projectGodot(opts Options) string {
 	}
 	b.WriteString(fmt.Sprintf("config/name=\"%s\"\n", name))
 	b.WriteString("run/main_scene=\"res://scenes/main.tscn\"\nconfig/features=PackedStringArray(\"4.5\", \"GL Compatibility\")\n")
+	o, _ := orientation.Normalize(opts.Orientation)
+	w, h, handheld := orientation.Viewport(o)
+	b.WriteString(fmt.Sprintf("\n[display]\n\nwindow/size/viewport_width=%d\nwindow/size/viewport_height=%d\nwindow/stretch/mode=\"canvas_items\"\nwindow/stretch/aspect=\"keep\"\n; 屏幕方向硬参数：与规格书 presentation.orientation 一致，由 arena.init 落盘；\n; Android 清单里的 screenOrientation 由该设置生成，缺省是 landscape（0=横屏/1=竖屏）。\nwindow/handheld/orientation=%d\n", w, h, handheld))
 	if opts.LocalSerial || opts.CloudTunnel {
 		b.WriteString("\n[autoload]\n\n")
 	}
