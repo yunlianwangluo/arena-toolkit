@@ -232,7 +232,7 @@ func checkSerialSkeleton(projectDir string) Check {
 		return Check{ID: "serial_init", Passed: false, Detail: "串口骨架未走平台桥接"}
 	}
 	if !strings.Contains(content, "virtual_mcu") {
-		return Check{ID: "serial_init", Passed: false, Detail: "串口骨架缺少虚拟下位机降级"}
+		return Check{ID: "serial_init", Passed: false, Detail: "串口骨架缺少开发期虚拟下位机联调通道"}
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "scripts", "virtual_mcu.gd")); err != nil {
 		return Check{ID: "serial_init", Passed: false, Detail: "缺少虚拟下位机桩 virtual_mcu.gd"}
@@ -244,7 +244,7 @@ func checkSerialSkeleton(projectDir string) Check {
 	if !strings.Contains(string(project), "res://scripts/serial_bridge.gd") {
 		return Check{ID: "serial_init", Passed: false, Detail: "串口骨架未注册为 autoload"}
 	}
-	return Check{ID: "serial_init", Passed: true, Detail: "串口骨架已注册并带虚拟下位机降级"}
+	return Check{ID: "serial_init", Passed: true, Detail: "串口骨架已注册（机台串口必备，虚拟下位机仅开发期联调用）"}
 }
 
 // checkManifestFiles 校验 assets/manifest.json 登记的每个文件存在且哈希一致。

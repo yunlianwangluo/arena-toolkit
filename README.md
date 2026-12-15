@@ -14,7 +14,7 @@ GameArena 街机游戏平台的本地开发工具包。它把「云端平台能�
 | 需求与规格 | 拉取平台规则束（模板、槽位、范围约束、素材角色），规格书与云端双向同步（哈希乐观并发） |
 | 素材 | 9 项 AI 生成能力（生图/生视频/视频转 sprite/3D/抠图/BGM/语音）+ 本地素材登记 + 本地文件上传后处理 |
 | 工程骨架 | 一键生成 Godot 4.x 工程：规范文件、串口/云隧道骨架、导出预设、git 仓库 |
-| 硬件接入 | 平台注入 `GameArenaSerial` / `GameArenaCloudTunnel` autoload，无硬件自动降级虚拟下位机 |
+| 硬件接入 | 平台注入 `GameArenaSerial` / `GameArenaCloudTunnel` autoload，本地串口为机台必备通道（端口/波特率按真实硬件配置），虚拟下位机仅开发期无硬件联调用 |
 | 验收 | 本地机器验收（目录结构、串口初始化、素材清单、规格一致性等），JSON 输出可逐项定位 |
 | 构建 | 多目标导出：web / android / arcade / 本机 windows·macos·linux |
 | 试玩 | 直接拉起本机可运行版本，无需打开 Godot 编辑器 |
