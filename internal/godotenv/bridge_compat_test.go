@@ -80,14 +80,25 @@ func TestEnsureBridgePluginFiles(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(root, "addons", "game_arena_bridge", BridgeGdapName), "[config]\n")
 	if err := EnsureBridgePluginFiles(root); err != nil {
+		t.Fatalf("missing aar should be skipped, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "android", "plugins")); !os.IsNotExist(err) {
+		t.Fatalf("android/plugins should not exist until both gdap and aar exist")
+	}
+	writeTestFile(t, filepath.Join(root, "addons", "game_arena_bridge", BridgeAarName), "fake-aar")
+	if err := EnsureBridgePluginFiles(root); err != nil {
 		t.Fatal(err)
 	}
 	for _, rel := range []string{
 		filepath.Join("android", "plugins", BridgeGdapName),
+		filepath.Join("android", "plugins", BridgeAarName),
 		filepath.Join("android", "plugin_assets", BridgeGdapName),
 	} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
 			t.Fatalf("%s missing: %v", rel, err)
 		}
+	}
+	if got := readTestFile(t, filepath.Join(root, "android", "plugins", BridgeAarName)); got != "fake-aar" {
+		t.Fatalf("android/plugins aar content = %q, want fake-aar", got)
 	}
 }

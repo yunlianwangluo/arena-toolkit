@@ -310,6 +310,21 @@ func checkAARAssembly(projectDir string) Check {
 	if _, err := os.Stat(filepath.Join(projectDir, "android", "plugins", "game_arena_bridge.gdap")); err != nil {
 		return Check{ID: "aar_assembly", Passed: false, Detail: "桥接插件未复制到 android/plugins/（重新执行 arena.aar_fetch 装配）"}
 	}
+	// Godot 4.5 按 gdap 的 binary 字段在 android/plugins/ 加载 AAR 本体：两处 AAR 必须同时存在且一致，
+	// 否则 APK 会继续打包旧 AAR（缺最新桥接方法）。
+	addonAAR := filepath.Join(projectDir, "addons", "game_arena_bridge", "game_arena_bridge-release.aar")
+	pluginAAR := filepath.Join(projectDir, "android", "plugins", "game_arena_bridge-release.aar")
+	if _, err := os.Stat(pluginAAR); err != nil {
+		return Check{ID: "aar_assembly", Passed: false, Detail: "桥接 AAR 未复制到 android/plugins/（重新执行 arena.aar_fetch 装配）"}
+	}
+	addonHash, err := canonical.HashFile(addonAAR)
+	if err != nil {
+		return Check{ID: "aar_assembly", Passed: false, Detail: "读取桥接 AAR 失败（重新执行 arena.aar_fetch 装配）"}
+	}
+	pluginHash, err := canonical.HashFile(pluginAAR)
+	if err != nil || pluginHash != addonHash {
+		return Check{ID: "aar_assembly", Passed: false, Detail: "android/plugins 下的桥接 AAR 与 addons 不一致（重新执行 arena.aar_fetch 装配）"}
+	}
 	return Check{ID: "aar_assembly", Passed: true, Detail: "桥接插件已装配"}
 }
 

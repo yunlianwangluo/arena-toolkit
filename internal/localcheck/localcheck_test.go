@@ -37,8 +37,9 @@ func writeMinimalProject(t *testing.T) string {
 	write("scripts/virtual_mcu.gd", "extends Node\n")
 	write("addons/game_arena_bridge/game_arena_bridge.gdap", "[config]\n")
 	write("addons/game_arena_bridge/game_arena_bridge-release.aar", "fake-aar")
-	// aar_fetch 会把 gdap 复制到 Godot 4.5 的 v1 插件扫描目录，check 要求两者同时存在。
+	// aar_fetch 会把 gdap 与 AAR 本体复制到 Godot 4.5 的 v1 插件扫描目录，check 要求同时存在且 AAR 一致。
 	write("android/plugins/game_arena_bridge.gdap", "[config]\n")
+	write("android/plugins/game_arena_bridge-release.aar", "fake-aar")
 	spec := map[string]any{"modules": map[string]any{"local_serial": true}}
 	specBytes, _ := json.Marshal(spec)
 	specHash, _ := canonical.HashSpecJSON(specBytes)
@@ -255,5 +256,18 @@ func TestLocalCheckAARAssemblyRequiresAARBody(t *testing.T) {
 	c := checkByID(localcheck.New(testfake.Godot(t)).Run(context.Background(), root), "aar_assembly")
 	if c.Passed || !strings.Contains(c.Detail, "AAR 本体缺失") {
 		t.Fatalf("expected aar_assembly fail when AAR body missing: %+v", c)
+	}
+}
+
+func TestLocalCheckAARAssemblyRequiresPluginAARMatch(t *testing.T) {
+	root := writeMinimalProject(t)
+	// android/plugins 下的 AAR 缺失或与 addons 不一致：说明 Godot 会继续用旧 AAR，机检必须判负。
+	pluginAAR := filepath.Join(root, "android", "plugins", "game_arena_bridge-release.aar")
+	if err := os.WriteFile(pluginAAR, []byte("stale-aar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := checkByID(localcheck.New(testfake.Godot(t)).Run(context.Background(), root), "aar_assembly")
+	if c.Passed || !strings.Contains(c.Detail, "不一致") {
+		t.Fatalf("expected aar_assembly fail when plugin AAR stale: %+v", c)
 	}
 }

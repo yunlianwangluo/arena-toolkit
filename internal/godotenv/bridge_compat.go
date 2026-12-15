@@ -23,28 +23,40 @@ func BridgeAssembled(projectDir string) bool {
 	return err == nil
 }
 
-// EnsureBridgePluginFiles 把已装配的 addons gdap 复制到 Godot v1 插件扫描目录
-// android/plugins/ 与 APK assets 兜底目录 android/plugin_assets/。
-// addons 下尚无 gdap（未装配）时静默跳过。
+// EnsureBridgePluginFiles 把已装配的 addons gdap 与 AAR 本体复制到 Godot v1 插件扫描目录
+// android/plugins/（gdap 另复制到 APK assets 兜底目录 android/plugin_assets/）。
+// Godot 4.5 按 gdap 的 binary="game_arena_bridge-release.aar" 在 android/plugins/ 加载 AAR 本体，
+// 只复制 gdap 会让 APK 继续打包旧 AAR 或找不到插件实现。
+// addons 下尚无 gdap 或 AAR（未装配）时静默跳过。
 func EnsureBridgePluginFiles(projectDir string) error {
-	src := filepath.Join(projectDir, "addons", "game_arena_bridge", BridgeGdapName)
-	data, err := os.ReadFile(src)
+	gdap, err := os.ReadFile(filepath.Join(projectDir, "addons", "game_arena_bridge", BridgeGdapName))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return fmt.Errorf("read addons gdap: %w", err)
 	}
-	for _, rel := range []string{
-		filepath.Join("android", "plugins", BridgeGdapName),
-		filepath.Join("android", "plugin_assets", BridgeGdapName),
-	} {
-		path := filepath.Join(projectDir, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return fmt.Errorf("create %s dir: %w", rel, err)
+	aar, err := os.ReadFile(filepath.Join(projectDir, "addons", "game_arena_bridge", BridgeAarName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
 		}
-		if err := os.WriteFile(path, data, 0o644); err != nil {
-			return fmt.Errorf("write %s: %w", rel, err)
+		return fmt.Errorf("read addons aar: %w", err)
+	}
+	for _, target := range []struct {
+		rel  string
+		data []byte
+	}{
+		{filepath.Join("android", "plugins", BridgeGdapName), gdap},
+		{filepath.Join("android", "plugins", BridgeAarName), aar},
+		{filepath.Join("android", "plugin_assets", BridgeGdapName), gdap},
+	} {
+		path := filepath.Join(projectDir, target.rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fmt.Errorf("create %s dir: %w", target.rel, err)
+		}
+		if err := os.WriteFile(path, target.data, 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", target.rel, err)
 		}
 	}
 	return nil

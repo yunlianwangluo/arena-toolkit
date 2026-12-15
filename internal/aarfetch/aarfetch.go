@@ -136,6 +136,7 @@ func Assemble(projectRoot, aarPath string) error {
 	if err := scaffold.RegisterManaged(projectRoot, []string{
 		"addons/game_arena_bridge/game_arena_bridge-release.aar",
 		"addons/game_arena_bridge/game_arena_bridge.gdap",
+		"android/plugins/game_arena_bridge-release.aar",
 		"android/plugins/game_arena_bridge.gdap",
 		"android/plugin_assets/game_arena_bridge.gdap",
 		"export_presets.cfg",
