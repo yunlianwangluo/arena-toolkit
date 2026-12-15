@@ -97,7 +97,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "arena.check",
-			"description": "本地机器验收（五项+四项一致性，JSON 输出）。含工程目录结构强制：脚本必须放 scripts/、场景放 scenes/、素材放 assets/，根目录堆 .gd/.tscn/素材文件直接判负。长任务：返回 job_id，轮询 arena.jobs_status 看 checks。",
+			"description": "本地机器验收（JSON 输出，不短路一次报全）。共 9 项：project_godot / main_scene / project_layout（工程目录结构强制：脚本进 scripts/、场景进 scenes/、素材进 assets/，根目录散落 .gd/.tscn/素材直接判负）/ scripts_parse / export_ok / orientation_consistency（规格 presentation.orientation 与 project.godot [display] 宽高及 Android 方向锁一致）/ serial_init / manifest_files / aar_assembly（硬件模块启用时桥接 AAR 本体、gdap 与 android/plugins 装配齐全）。长任务：返回 job_id，轮询 arena.jobs_status 看 checks。",
 			"inputSchema": obj(map[string]any{"project_root": projectRoot}),
 		},
 		{

@@ -66,4 +66,23 @@ func TestUpdateRespectsUserEdits(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "SKILL.md")); !os.IsNotExist(err) {
 		t.Fatalf("deleted SKILL.md must not be resurrected, stat err=%v", err)
 	}
+	// 过场视频骨架属平台受管刷新清单：模板升级后应能随 arena update 刷新。
+	cutscene := filepath.Join(root, "scripts", "cutscene", "cutscene_player.gd")
+	if err := os.WriteFile(cutscene, []byte("old cutscene skeleton\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := scaffold.RegisterManaged(root, []string{"scripts/cutscene/cutscene_player.gd"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = scaffold.Update(root)
+	if err != nil {
+		t.Fatalf("update cutscene: %v", err)
+	}
+	if !contains(res.Updated, "scripts/cutscene/cutscene_player.gd") {
+		t.Fatalf("stale cutscene_player.gd not updated: %+v", res)
+	}
+	updatedCutscene, _ := os.ReadFile(cutscene)
+	if !strings.Contains(string(updatedCutscene), "class_name CutscenePlayer") {
+		t.Fatalf("cutscene_player.gd not refreshed from template")
+	}
 }

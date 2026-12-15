@@ -29,6 +29,7 @@ var updateCandidates = []string{
 	"scripts/serial_bridge.gd",
 	"scripts/virtual_mcu.gd",
 	"scripts/cloud_tunnel.gd",
+	"scripts/cutscene/cutscene_player.gd",
 }
 
 // Update 按 platform-manifest.json 受管清单刷新平台文件（arena update）：

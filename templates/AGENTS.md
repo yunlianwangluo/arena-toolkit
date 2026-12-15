@@ -71,7 +71,7 @@
   - 虚拟下位机桩按协议帧收发，供无硬件时联调；无硬件时调用 `GameArenaSerial.simulate_coin()` / `simulate_button()` 触发输入。
 - `modules.cloud_tunnel` 为 true 时，平台已注入 `scripts/cloud_tunnel.gd` 并注册为 autoload `GameArenaCloudTunnel`：云端下行由平台桥接层直接转发到 MCU，游戏侧只订阅旁路信号。
 - 服务器地址初始化确认：涉及实时联网（云隧道）或 OTA 的项目，`arena.init` 时必须先向用户确认自有服务器地址（如 MQTT 域名 `mqttx.<用户域名>`，二级域名由用户部署脚本自带默认值或用户自行调整）再落 `cloud_tunnel_config.json`。脚手架默认的平台服务器地址只供普通开发联调——若直接用它交付，设备会进入平台后台、数据与控制面不归用户所有，不符合用户预期；正式交付/部署前必须替换为用户自有服务器地址并经用户确认。普通开发、不涉及联网/OTA 的项目直接沿用默认继续即可，不打扰用户。
-- 过场视频播放骨架 `scripts/cutscene/cutscene_player.gd`（`class_name CutscenePlayer`）由平台注入：调用 `play("res://assets/<role>/<role>.mp4")` 播放过场，播完或 `skip()` 时发出 `finished` 信号，由场景切换逻辑接管；只调用不改。注意：原版安卓模板只解 ogg/theora，mp4 须走 §12 例外的原生解码插件（MediaPlayer 硬解），不得假设骨架直连 mp4 在真机可用。
+- 过场视频播放骨架 `scripts/cutscene/cutscene_player.gd`（`class_name CutscenePlayer`）由平台注入：调用 `play("res://assets/<role>/<role>.mp4")` 播放过场，播完或 `skip()` 时发出 `finished` 信号，由场景切换逻辑接管；只调用不改。注意：过场动画与视频**必须**用 mp4 播放（原版安卓模板只解 ogg/theora，mp4 须走 §12 例外的原生解码插件走 MediaPlayer 硬解），不得假设骨架直连 mp4 在真机可用；无原生插件运行时（编辑器/桌面）直接跳过过场，不转码、不回退其它格式。
 - Android 真机部署（开启串口/云隧道时）依赖原生桥接 AAR：`addons/game_arena_bridge/` 中的 AAR 只能由 `arena.aar_fetch` 按工程 Godot 版本从云端拉取装配（平台托管文件，禁止手改或替换为自备 AAR）。未装配时 Android 包只有 GDScript 桩、没有原生串口通道，只能当虚拟下位机调试包，不能当真机台交付包。
 - 本地串口与云端 MQTT 是独立通道、互不依赖：Godot 与 MCU 的控制协议只走本地串口（发送 `GameArenaSerial.send_frame`，接收 `bytes_received` 原始字节后自行按协议拆帧校验；结构化 `frame_received` 仅虚拟下位机路径）；云端 MQTT 业务下行走 `bypass_received`，只承载云端指令/上报，不得用来替代 MCU 控制协议。透传例外：MCU 上行经云 UART 通道上行云端，云端 UART 下行由桥接直写串口到 MCU（串口未开时排队补发）；透传需两侧就绪，本地控制与云业务下行互不依赖。
 - MCU 协议定位：帧格式、命令字与校验以硬件/固件团队下发的协议原文文档为准（md/pdf 完整文档；规格 protocol 只是对原文的索引摘要，冲突以原文为准）；动工前先通读原文的帧格式、编码、ACK/心跳与指令汇总章节，接入层以原文实算示例帧逐字节核对验收；游戏侧本职是实现协议接入层（协议字节流经平台桥接 shim 与上位机通信，游戏侧只面对 shim 的字节流接口：`bytes_received` 拆帧验长度与校验、越界帧丢弃记日志，发送统一走 `send_frame`，不直连串口设备）并按游戏逻辑把协议事件映射为游戏行为（映射写在游戏业务脚本，接入层不写玩法逻辑）；协议原文不明确时先向用户索取原文/样例帧确认，不猜测帧结构上线。
@@ -133,7 +133,7 @@
 
 ## 12. 依赖与构建
 
-- 不引入任何外部插件、GDExtension 或第三方库；桥接 AAR 只能由 `arena.aar_fetch` 拉取，版本以本地 Godot 版本命中已验证矩阵为准，未命中按 `unsupported_version` 指引处理，不手抄旧 AAR。唯一例外（街机视频）：Android 平台解码插件（自建 Godot 安卓插件走 MediaPlayer 硬解播 mp4）可随工程源码入库并由导出构建装配；FFmpeg 类 GDExtension 仅在确认目标机型构建（如 armeabi-v7a）与许可证后按项目例外引入并锁版本，禁止无版本锁地随手塞二进制。
+- 不引入任何外部插件、GDExtension 或第三方库；桥接 AAR 只能由 `arena.aar_fetch` 拉取，版本以本地 Godot 版本命中已验证矩阵为准，未命中按 `unsupported_version` 指引处理，不手抄旧 AAR。唯一例外（街机视频）：Android 平台解码插件（自建 Godot 安卓插件走 MediaPlayer 硬解播 mp4）可随工程源码入库并由导出构建装配，用于播放项目 mp4 过场动画/视频，是当前唯一推荐路径；FFmpeg 类 GDExtension 不属推荐路径，不得用来替代 mp4 播放方案。
 - 构建产物可复现：导出预设统一由脚手架模板生成，构建走 `arena.build`；Android 需 keystore 环境变量已配好，缺失时按错误指引设置，不落盘口令明文。
 - 构建发布的人工闸门（下列事项必须由用户本人录入/确认后才能继续，agent 不得代录入、不得落盘口令、不得在最终交付回复里回显口令内容、不得用占位值绕过）：①签名材料：keystore 文件位置与 `ARENA_KEYSTORE_PATH`/`ARENA_KEYSTORE_ALIAS`/`ARENA_KEYSTORE_PASSWORD` 三变量；口令若确需 agent 现场生成，必须当场明示用户抄入密码管理器并提醒备份 keystore 文件本身（丢失即无法覆盖升级同一 APK），且禁止把口令写进任何工程文件。②正式包名与版本号：`package/unique_name` 未定名或仍是脚手架默认值（如 `com.example.*`）时，先询问用户定名后再写入预设并构建，禁止以默认占位名直接交付；版本名/版本号同理须经用户确认。③构建工具链：缺 JDK/Android SDK 等前置时，先给出可执行的补齐建议（缺什么、所需版本、建议安装路径与命令），停下等用户确认；用户确认后即按建议执行，不擅自下载安装。④平台凭据：`ARENA_API_KEY` 等云端凭据由用户设置环境变量；agent 给出设置建议（变量名、作用域选择与命令模板），用户确认后即代为执行设置或由用户自行录入均可，agent 不把凭据写进工程文件或仓库。处理方式统一为：agent 先给出可执行建议并停下等用户确认，用户确认后立即执行；用户未确认不执行，禁止自作主张绕过闸门继续出包。
 

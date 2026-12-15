@@ -1,6 +1,6 @@
 extends Node
 ## 串口初始化骨架：优先使用 Android 桥接插件，失败时降级到虚拟下位机。
-## 串口参数来自规格书 hardware.serial，禁止硬编码端口与波特率。
+## 串口参数读取本地 scripts/serial_config.json（部署真值权威在本地配置，规格书 hardware.serial 只是初始值），禁止硬编码端口与波特率。
 
 signal frame_received(command: int, payload: PackedByteArray)
 signal bytes_received(payload: PackedByteArray)

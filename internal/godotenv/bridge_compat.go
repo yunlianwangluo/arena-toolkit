@@ -81,7 +81,7 @@ func ApplyBridgeBuildCompat(projectDir string) error {
 }
 
 // kotlinExcludeBlock 追加到 build.gradle 末尾（Gradle 在配置阶段统一求值，位置不影响生效；
-// 放末尾可避免误插到 plugins {} 之前导致 Gradle 脚本解析失败）。
+// 放顶部会误插到 plugins {} 之前导致 Gradle 脚本解析失败，因此固定加末尾，手工装配同样加末尾）。
 const kotlinExcludeBlock = `
 // arena-toolkit: 排除 Godot 侧 kotlin-stdlib，保留桥接 AAR 自带版本，避免 Duplicate class 冲突。
 configurations.all {

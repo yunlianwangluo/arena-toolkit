@@ -36,6 +36,7 @@ func writeMinimalProject(t *testing.T) string {
 	write("scripts/serial_bridge.gd", "extends Node\n# GameArenaBridge virtual_mcu\n")
 	write("scripts/virtual_mcu.gd", "extends Node\n")
 	write("addons/game_arena_bridge/game_arena_bridge.gdap", "[config]\n")
+	write("addons/game_arena_bridge/game_arena_bridge-release.aar", "fake-aar")
 	// aar_fetch 会把 gdap 复制到 Godot 4.5 的 v1 插件扫描目录，check 要求两者同时存在。
 	write("android/plugins/game_arena_bridge.gdap", "[config]\n")
 	spec := map[string]any{"modules": map[string]any{"local_serial": true}}
@@ -242,5 +243,17 @@ func TestLocalCheckOrientationConsistency(t *testing.T) {
 	c = checkByID(localcheck.New(testfake.Godot(t)).Run(context.Background(), root), "orientation_consistency")
 	if !c.Passed {
 		t.Fatalf("expected orientation pass for portrait spec vs portrait display: %+v", c)
+	}
+}
+
+func TestLocalCheckAARAssemblyRequiresAARBody(t *testing.T) {
+	root := writeMinimalProject(t)
+	// 只有 gdap、AAR 本体被删：机检必须判负，不能只看 .gdap 就放行。
+	if err := os.Remove(filepath.Join(root, "addons", "game_arena_bridge", "game_arena_bridge-release.aar")); err != nil {
+		t.Fatal(err)
+	}
+	c := checkByID(localcheck.New(testfake.Godot(t)).Run(context.Background(), root), "aar_assembly")
+	if c.Passed || !strings.Contains(c.Detail, "AAR 本体缺失") {
+		t.Fatalf("expected aar_assembly fail when AAR body missing: %+v", c)
 	}
 }

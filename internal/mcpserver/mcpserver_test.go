@@ -594,3 +594,30 @@ func TestMCPInitOrientationHardParam(t *testing.T) {
 		t.Fatalf("expected invalid orientation rejection, got %v", err)
 	}
 }
+
+func TestMCPInitCloudTunnelWithoutSerialWarns(t *testing.T) {
+	srv := newTestServer(t, filepath.Join(t.TempDir(), "server-root"))
+	root := filepath.Join(t.TempDir(), "cloud-only")
+	out := callOK(t, srv, "arena.init", map[string]any{
+		"project_root": root, "name": "仅云端", "orientation": "landscape",
+		"local_serial": false, "cloud_tunnel": true,
+	})
+	warningsText := ""
+	switch warnings := out["warnings"].(type) {
+	case []any:
+		for _, w := range warnings {
+			if s, ok := w.(string); ok {
+				warningsText += s
+			}
+		}
+	case []string:
+		warningsText = strings.Join(warnings, "")
+	}
+	if !strings.Contains(warningsText, "cloud_tunnel") || !strings.Contains(warningsText, "local_serial") {
+		t.Fatalf("expected cloud_tunnel without local_serial warning, got %v", out["warnings"])
+	}
+	// 告警而非拒绝：模块关闭时脚手架仍正常生成（云接入是产品可选项）。
+	if _, err := os.Stat(filepath.Join(root, "scripts", "cloud_tunnel.gd")); err != nil {
+		t.Fatalf("cloud_tunnel scaffold should still be generated: %v", err)
+	}
+}
