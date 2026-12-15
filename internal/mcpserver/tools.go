@@ -229,11 +229,6 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 	}
 	// 有模板名时用规则束校验其存在且已开放（拉取失败仅警告，不阻断本地脚手架）。
 	var warnings []string
-	// 云隧道依赖串口初始化建立 iotcbridge 上下文：只开云不开串口时云通道连不上。
-	// 不拒绝——是否接入云端服务器是产品可选项，只提示用户按需调整模块开关。
-	if cloudTunnel && !localSerial {
-		warnings = append(warnings, "已启用 cloud_tunnel 但未启用 local_serial：桥接层在串口初始化时才建立云通道上下文，此组合云隧道将无法连接；如确需云端功能请同时启用 local_serial（本地串口是机台必备通道，需按真实硬件配好端口/波特率），仅本地机台玩法可忽略本提示")
-	}
 	if templateName != "" {
 		if result, err := s.syncFor(root).Rules(context.Background(), false); err == nil {
 			var bundle struct {

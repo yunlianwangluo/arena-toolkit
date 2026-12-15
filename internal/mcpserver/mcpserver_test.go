@@ -219,6 +219,22 @@ func callOK(t *testing.T, srv *mcpserver.Server, tool string, args map[string]an
 	return obj
 }
 
+func stringSliceOf(value any) []string {
+	switch list := value.(type) {
+	case []string:
+		return list
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 func pollJob(t *testing.T, srv *mcpserver.Server, root, jobID string) map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -595,29 +611,23 @@ func TestMCPInitOrientationHardParam(t *testing.T) {
 	}
 }
 
-func TestMCPInitCloudTunnelWithoutSerialWarns(t *testing.T) {
+func TestMCPInitCloudTunnelIndependentFromSerial(t *testing.T) {
+	// 本地串口与云端通信互不依赖：只开云不开串口也应正常生成、不被告警阻断。
 	srv := newTestServer(t, filepath.Join(t.TempDir(), "server-root"))
 	root := filepath.Join(t.TempDir(), "cloud-only")
 	out := callOK(t, srv, "arena.init", map[string]any{
 		"project_root": root, "name": "仅云端", "orientation": "landscape",
 		"local_serial": false, "cloud_tunnel": true,
 	})
-	warningsText := ""
-	switch warnings := out["warnings"].(type) {
-	case []any:
-		for _, w := range warnings {
-			if s, ok := w.(string); ok {
-				warningsText += s
-			}
+	for _, raw := range stringSliceOf(out["warnings"]) {
+		if strings.Contains(raw, "local_serial") || strings.Contains(raw, "云隧道") {
+			t.Fatalf("cloud_tunnel must be independent from local_serial, got warning: %v", out["warnings"])
 		}
-	case []string:
-		warningsText = strings.Join(warnings, "")
 	}
-	if !strings.Contains(warningsText, "cloud_tunnel") || !strings.Contains(warningsText, "local_serial") {
-		t.Fatalf("expected cloud_tunnel without local_serial warning, got %v", out["warnings"])
-	}
-	// 告警而非拒绝：模块关闭时脚手架仍正常生成（云接入是产品可选项）。
 	if _, err := os.Stat(filepath.Join(root, "scripts", "cloud_tunnel.gd")); err != nil {
-		t.Fatalf("cloud_tunnel scaffold should still be generated: %v", err)
+		t.Fatalf("cloud_tunnel scaffold should be generated: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "scripts", "serial_bridge.gd")); !os.IsNotExist(err) {
+		t.Fatalf("local_serial disabled must not generate serial_bridge.gd")
 	}
 }

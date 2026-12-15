@@ -13,6 +13,9 @@ func _ready() -> void:
 	if not Engine.has_singleton(BRIDGE_SINGLETON):
 		return
 	_bridge = Engine.get_singleton(BRIDGE_SINGLETON)
+	# 云端通道与本地串口完全独立：这里自行初始化云通道上下文，
+	# 不依赖串口初始化是否执行/成功（不开串口也能连云端）。
+	_bridge.call("initializeCloudTunnel")
 	_configure_tunnel()
 	_bridge.connect("bypass_signal", _on_bypass_signal)
 	_bridge.call("subscribeBypassSignal")

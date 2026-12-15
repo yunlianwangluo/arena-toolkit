@@ -69,7 +69,7 @@
   - 本地串口是街机机台必须打通的通道：投币、按键、计分等控制协议只走本地串口；串口端口与波特率必须按真实硬件配置到位才能上线，禁止硬编码在代码里，常量只从 `scripts/serial_config.json` 读取。
   - 真机（Android）运行时串口初始化失败即未连接状态：骨架不自动降级虚拟下位机冒充有硬件，由上层显式处理（置"串口未连接"并落盘日志），不得崩溃、不得吞掉。
   - 虚拟下位机桩仅用于开发期无硬件联调（编辑器/桌面运行时）：调用 `GameArenaSerial.simulate_coin()` / `simulate_button()` 触发输入，验证输入路径与结算流程；虚拟通过只算联调通过，真机交付必须真机串口通信跑通。
-- `modules.cloud_tunnel` 为 true 时，平台已注入 `scripts/cloud_tunnel.gd` 并注册为 autoload `GameArenaCloudTunnel`：云端下行由平台桥接层直接转发到 MCU，游戏侧只订阅旁路信号。
+- `modules.cloud_tunnel` 为 true 时，平台已注入 `scripts/cloud_tunnel.gd` 并注册为 autoload `GameArenaCloudTunnel`：云端下行由平台桥接层直接转发到 MCU，游戏侧只订阅旁路信号。云端通道与本地串口完全独立：`GameArenaCloudTunnel` 在自身 `_ready()` 调用桥接 `initializeCloudTunnel` 建立云通道上下文，不依赖串口初始化是否执行/成功——只开 `cloud_tunnel` 不开 `local_serial` 时云通道照常可连。
 - 服务器地址初始化确认：涉及实时联网（云隧道）或 OTA 的项目，`arena.init` 时必须先向用户确认自有服务器地址（如 MQTT 域名 `mqttx.<用户域名>`，二级域名由用户部署脚本自带默认值或用户自行调整）再落 `cloud_tunnel_config.json`。脚手架默认的平台服务器地址只供普通开发联调——若直接用它交付，设备会进入平台后台、数据与控制面不归用户所有，不符合用户预期；正式交付/部署前必须替换为用户自有服务器地址并经用户确认。普通开发、不涉及联网/OTA 的项目直接沿用默认继续即可，不打扰用户。
 - 过场视频播放骨架 `scripts/cutscene/cutscene_player.gd`（`class_name CutscenePlayer`）由平台注入：调用 `play("res://assets/<role>/<role>.mp4")` 播放过场，播完或 `skip()` 时发出 `finished` 信号，由场景切换逻辑接管；只调用不改。注意：过场动画与视频**必须**用 mp4 播放（原版安卓模板只解 ogg/theora，mp4 须走 §12 例外的原生解码插件走 MediaPlayer 硬解），不得假设骨架直连 mp4 在真机可用；无原生插件运行时（编辑器/桌面）直接跳过过场，不转码、不回退其它格式。
 - Android 真机部署（开启串口/云隧道时）依赖原生桥接 AAR：`addons/game_arena_bridge/` 中的 AAR 只能由 `arena.aar_fetch` 按工程 Godot 版本从云端拉取装配（平台托管文件，禁止手改或替换为自备 AAR）。未装配时 Android 包只有 GDScript 桩、没有原生串口通道，只能当虚拟下位机调试包，不能当真机台交付包。
