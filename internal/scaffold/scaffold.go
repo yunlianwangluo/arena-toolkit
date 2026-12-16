@@ -16,6 +16,7 @@ import (
 	"github.com/gamearena/arena-toolkit/internal/canonical"
 	"github.com/gamearena/arena-toolkit/internal/godotenv"
 	"github.com/gamearena/arena-toolkit/internal/orientation"
+	"github.com/gamearena/arena-toolkit/internal/touchscreen"
 	"github.com/gamearena/arena-toolkit/templates"
 )
 
@@ -26,6 +27,9 @@ type Options struct {
 	LocalSerial    bool
 	CloudTunnel    bool
 	Orientation    string // 屏幕方向硬参数：landscape/portrait（见 orientation 归一化）；空按横屏兜底
+	ProductType    string // 产品线硬参数：android_mcu/pure_mcu（见 touchscreen 归一化）；空按 android_mcu 兜底
+	Touchscreen    string // 触屏硬参数：touch/non_touch（见 touchscreen 归一化）；空按非触屏兜底
+	BackendEntry   string // 后台入口硬参数：5click/long_press_pin/physical_combo/mcu_button/menu_combo；空表示未指定
 	Serial         map[string]any // 串口五项（缺省协议默认）
 	CloudTunnelCfg map[string]any
 }
@@ -36,6 +40,11 @@ type Result struct {
 	Files          []string        `json:"files"`
 	GitInitialized bool            `json:"git_initialized"`
 	Orientation    string          `json:"orientation"`
+	ProductType    string          `json:"product_type"`
+	Touchscreen    string          `json:"touchscreen"`
+	BackendEntry   string          `json:"backend_entry"`
+	SerialPort     string          `json:"serial_port"`
+	SerialBaudRate int             `json:"serial_baud_rate"`
 	Environment    godotenv.Report `json:"environment"`
 	Warnings       []string        `json:"warnings,omitempty"`
 }
@@ -53,6 +62,24 @@ type platformManifest struct {
 // Write 写脚手架并初始化 git。git 缺失时在写任何文件前返回 unavailable。
 func Write(opts Options) (Result, error) {
 	if _, err := orientation.Normalize(opts.Orientation); err != nil {
+		return Result{}, apierr.Invalid(err.Error())
+	}
+	productType, err := touchscreen.NormalizeProductType(opts.ProductType)
+	if err != nil {
+		return Result{}, apierr.Invalid(err.Error())
+	}
+	if productType == touchscreen.ProductPureMCU {
+		return Result{}, apierr.Invalid("纯 MCU 产品线（B线）不走 arena.init：本工具只脚手化 Android+MCU（A线）Godot 工程；请按 SKILL 附录 A 先定 MCU 型号/开发环境、显示与驱动类型、IO 映射表，定稿后再开发固件")
+	}
+	touchNormalized, err := touchscreen.NormalizeTouch(opts.Touchscreen)
+	if err != nil {
+		return Result{}, apierr.Invalid(err.Error())
+	}
+	backendNormalized, err := touchscreen.NormalizeBackendEntry(opts.BackendEntry)
+	if err != nil {
+		return Result{}, apierr.Invalid(err.Error())
+	}
+	if err := touchscreen.ValidateCombo(touchNormalized, backendNormalized); err != nil {
 		return Result{}, apierr.Invalid(err.Error())
 	}
 	if _, err := exec.LookPath("git"); err != nil {
@@ -166,7 +193,38 @@ func Write(opts Options) (Result, error) {
 	if resolvedOrientation == "" {
 		resolvedOrientation = orientation.Landscape
 	}
-	result := Result{Root: root, Files: managed, GitInitialized: gitInit, Orientation: resolvedOrientation, Environment: report}
+	resolvedProductType := productType
+	if resolvedProductType == "" {
+		resolvedProductType = touchscreen.ProductAndroidMCU
+	}
+	resolvedTouch := touchNormalized
+	if resolvedTouch == "" {
+		resolvedTouch = touchscreen.NonTouch
+	}
+	// 串口硬参数回显：从最终落盘配置读回端口/波特率（显式 Serial 覆盖默认，含 arena.init 传入的确认值）。
+	serialPort, serialBaud := "ttyS0", 115200
+	if opts.Serial != nil {
+		if v, ok := opts.Serial["port"].(string); ok && strings.TrimSpace(v) != "" {
+			serialPort = v
+		}
+		if n, ok := opts.Serial["baud_rate"]; ok {
+			switch x := n.(type) {
+			case int:
+				if x != 0 {
+					serialBaud = x
+				}
+			case float64:
+				if int(x) != 0 {
+					serialBaud = int(x)
+				}
+			case int64:
+				if int(x) != 0 {
+					serialBaud = int(x)
+				}
+			}
+		}
+	}
+	result := Result{Root: root, Files: managed, GitInitialized: gitInit, Orientation: resolvedOrientation, ProductType: resolvedProductType, Touchscreen: resolvedTouch, BackendEntry: backendNormalized, SerialPort: serialPort, SerialBaudRate: serialBaud, Environment: report}
 	if !report.Found {
 		result.Warnings = append(result.Warnings, "未探测到 Godot："+report.Hint)
 	}
@@ -302,6 +360,10 @@ func projectGodot(opts Options) string {
 	o, _ := orientation.Normalize(opts.Orientation)
 	w, h, handheld := orientation.Viewport(o)
 	b.WriteString(fmt.Sprintf("\n[display]\n\nwindow/size/viewport_width=%d\nwindow/size/viewport_height=%d\nwindow/stretch/mode=\"canvas_items\"\nwindow/stretch/aspect=\"keep\"\n; 屏幕方向硬参数：与规格书 presentation.orientation 一致，由 arena.init 落盘；\n; Android 清单里的 screenOrientation 由该设置生成，缺省是 landscape（0=横屏/1=竖屏）。\nwindow/handheld/orientation=%d\n", w, h, handheld))
+	if touch, _ := touchscreen.NormalizeTouch(opts.Touchscreen); touch != "" || opts.BackendEntry != "" {
+		backend, _ := touchscreen.NormalizeBackendEntry(opts.BackendEntry)
+		b.WriteString(fmt.Sprintf("; 触屏/后台入口硬参数：touchscreen=%s backend_entry=%s（与规格书 hardware.touchscreen/backend_entry 一致；触屏禁止 5click）\n", touch, backend))
+	}
 	if opts.LocalSerial || opts.CloudTunnel {
 		b.WriteString("\n[autoload]\n\n")
 	}

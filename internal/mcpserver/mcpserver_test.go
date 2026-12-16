@@ -631,3 +631,53 @@ func TestMCPInitCloudTunnelIndependentFromSerial(t *testing.T) {
 		t.Fatalf("local_serial disabled must not generate serial_bridge.gd")
 	}
 }
+
+func TestMCPInitTouchSerialHardParams(t *testing.T) {
+	// 触屏设备禁止连续点击5次入口；B线直接拒绝并指引附录A；串口/触屏显式确认应落盘。
+	srv := newTestServer(t, filepath.Join(t.TempDir(), "server-root"))
+	// 触屏+5click 组合拒绝。
+	if _, err := srv.CallTool("arena.init", map[string]any{
+		"project_root": filepath.Join(t.TempDir(), "bad-touch"), "name": "触屏错配", "orientation": "landscape",
+		"local_serial": false, "cloud_tunnel": false, "touchscreen": "touch", "backend_entry": "5click",
+	}); err == nil || !strings.Contains(err.Error(), "不能用连续点击 5 次") {
+		t.Fatalf("expected touch+5click rejection, got %v", err)
+	}
+	// B线拒绝。
+	if _, err := srv.CallTool("arena.init", map[string]any{
+		"project_root": filepath.Join(t.TempDir(), "bad-pure"), "name": "纯MCU", "product_type": "pure_mcu",
+	}); err == nil || !strings.Contains(err.Error(), "纯 MCU") {
+		t.Fatalf("expected pure_mcu rejection, got %v", err)
+	}
+	// 显式串口+触屏长按PIN 回显，并落盘 serial_config.json。
+	root := filepath.Join(t.TempDir(), "game")
+	out := callOK(t, srv, "arena.init", map[string]any{
+		"project_root": root, "name": "触屏串口", "orientation": "landscape",
+		"local_serial": true, "cloud_tunnel": false,
+		"serial_port": "ttyUSB0", "serial_baud_rate": 57600,
+		"touchscreen": "touch", "backend_entry": "long_press_pin",
+	})
+	if out["touchscreen"] != "touch" || out["backend_entry"] != "long_press_pin" {
+		t.Fatalf("touch/backend echo = %v/%v", out["touchscreen"], out["backend_entry"])
+	}
+	if out["serial_port"] != "ttyUSB0" || out["serial_baud_rate"] != float64(57600) && out["serial_baud_rate"] != 57600 {
+		// JSON 数字经 structuredContent 可能是 float64 / int 两种回显，按数值比对。
+		t.Fatalf("serial echo = %v/%v", out["serial_port"], out["serial_baud_rate"])
+	}
+	cfg, _ := os.ReadFile(filepath.Join(root, "scripts", "serial_config.json"))
+	if !strings.Contains(string(cfg), "ttyUSB0") || !strings.Contains(string(cfg), "57600") {
+		t.Fatalf("serial config not persisted: %s", string(cfg))
+	}
+	// 未确认时串口/触屏兜底并告警（不静默当已确认用）。
+	root2 := filepath.Join(t.TempDir(), "game2")
+	out2 := callOK(t, srv, "arena.init", map[string]any{
+		"project_root": root2, "name": "未确认", "orientation": "landscape",
+		"local_serial": true, "cloud_tunnel": false,
+	})
+	warns := strings.Join(stringSliceOf(out2["warnings"]), "\n")
+	if !strings.Contains(warns, "串口端口") {
+		t.Fatalf("expected serial unconfirmed warning, got %v", out2["warnings"])
+	}
+	if !strings.Contains(warns, "触屏") {
+		t.Fatalf("expected touch unconfirmed warning, got %v", out2["warnings"])
+	}
+}

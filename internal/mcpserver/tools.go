@@ -27,6 +27,7 @@ import (
 	"github.com/gamearena/arena-toolkit/internal/localcheck"
 	"github.com/gamearena/arena-toolkit/internal/orientation"
 	"github.com/gamearena/arena-toolkit/internal/scaffold"
+	"github.com/gamearena/arena-toolkit/internal/touchscreen"
 )
 
 // Server 工具分发器。Root 为缺省工程根（MCP Server 工作目录），工具参数可覆盖。
@@ -256,6 +257,12 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 		}
 	}
 
+	// 产品线硬参数：默认 A线，B线直接拒绝并指引附录 A（不走 Godot 脚手架）。
+	productValue, productErr := resolveProductType(root, args)
+	if productErr != nil {
+		return nil, productErr
+	}
+
 	// 屏幕方向硬参数：显式入参优先，其次本地规格，最后按模板名推断，缺省横屏并告警。
 	// 这里不静默默认：缺省时把“须先与用户确认横竖屏”写进 warnings，Agent 必须补确认后再同步规格。
 	orientationValue, orientationWarnings, orientationErr := s.resolveOrientation(root, args, templateName)
@@ -263,6 +270,18 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 		return nil, orientationErr
 	}
 	warnings = append(warnings, orientationWarnings...)
+
+	// 串口/触屏/后台入口硬参数：显式 > 本地规格 > 兜底+告警；触屏+5click 直接拒绝。
+	serialCfg, serialWarnings, serialErr := s.resolveSerialHardParams(root, args, localSerial)
+	if serialErr != nil {
+		return nil, serialErr
+	}
+	warnings = append(warnings, serialWarnings...)
+	touchValue, backendValue, touchWarnings, touchErr := s.resolveTouchHardParams(root, args)
+	if touchErr != nil {
+		return nil, touchErr
+	}
+	warnings = append(warnings, touchWarnings...)
 
 	projectID := argString(args, "project_id")
 	if projectID == "" {
@@ -277,6 +296,7 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 
 	result, err := scaffold.Write(scaffold.Options{
 		Root: root, ProjectName: name, LocalSerial: localSerial, CloudTunnel: cloudTunnel, Orientation: orientationValue,
+		ProductType: productValue, Touchscreen: touchValue, BackendEntry: backendValue, Serial: serialCfg,
 	})
 	if err != nil {
 		return nil, err
@@ -301,6 +321,11 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 		"files":           result.Files,
 		"git_initialized": result.GitInitialized,
 		"orientation":     result.Orientation,
+		"product_type":    result.ProductType,
+		"touchscreen":     result.Touchscreen,
+		"backend_entry":   result.BackendEntry,
+		"serial_port":     result.SerialPort,
+		"serial_baud_rate": result.SerialBaudRate,
 		"environment":     result.Environment,
 	}
 	if len(result.Warnings) > 0 {
@@ -337,6 +362,139 @@ func (s *Server) resolveOrientation(root string, args map[string]any, templateNa
 	return orientation.Landscape, []string{
 		"未确认屏幕方向，已按横屏（1280x720）兜底生成工程；请先与用户确认横竖屏，再按确认值 spec_push 同步规格并 arena.check 复核",
 	}, nil
+}
+
+// resolveProductType 解析产品线硬参数（显式 > 本地规格 > 缺省 A线）。
+// B线直接拒绝：B线不生成 Godot 工程，必须按 SKILL 附录 A 一步步定 MCU/显示/IO 后才开发固件。
+func resolveProductType(root string, args map[string]any) (string, error) {
+	_ = root // 规格回退待 spec 字段落齐后接入；当前仅显式入参生效，避免与规格哈希耦合
+	explicit := firstNonEmpty(argString(args, "product_type"), argString(args, "producttype"))
+	if explicit == "" {
+		return touchscreen.ProductAndroidMCU, nil
+	}
+	normalized, err := touchscreen.NormalizeProductType(explicit)
+	if err != nil {
+		return "", apierr.Invalid(err.Error())
+	}
+	if normalized == touchscreen.ProductPureMCU {
+		return "", apierr.Invalid("纯 MCU 产品线（B线）不走 arena.init：请按 SKILL 附录 A 先定 MCU 型号/厂家与开发环境、显示与驱动类型、IO 映射表，定稿后再开发固件；本工具只脚手化 Android+MCU（A线）Godot 工程")
+	}
+	return normalized, nil
+}
+
+// resolveSerialHardParams 解析串口端口/波特率硬参数（显式 > 本地规格 > 默认兜底+告警）。
+// 未启用串口时直接跳过（不告警，保持云隧道独立）；启用串口时缺省用脚手架默认值并告警，Agent 必须补确认。
+func (s *Server) resolveSerialHardParams(root string, args map[string]any, localSerial bool) (map[string]any, []string, error) {
+	if !localSerial {
+		return nil, nil, nil
+	}
+	port := argString(args, "serial_port")
+	baud := argInt(args, "serial_baud_rate", 0)
+	var specPort string
+	var specBaud int
+	if env, err := s.syncFor(root).LoadSpec(); err == nil && env.Spec != nil {
+		specPort, specBaud = parseSpecSerial(env.Spec)
+	}
+	if port == "" {
+		port = specPort
+	}
+	if baud == 0 {
+		baud = specBaud
+	}
+	if port == "" || baud == 0 {
+		return nil, []string{
+			"未确认串口端口/波特率，已按默认值 ttyS0/115200 兜底生成工程；请先与用户确认真实硬件值，再按确认值覆盖本地配置并真机联通验证（默认值只为无硬件开发兜底，不得当真机交付值）",
+		}, nil
+	}
+	return map[string]any{"port": port, "baud_rate": baud}, nil, nil
+}
+
+// resolveTouchHardParams 解析触屏/后台入口硬参数（显式 > 本地规格 > 非触屏兜底+告警）。
+// 触屏与 5click 组合直接拒绝；触屏未选入口时告警要求补选长按PIN等四选一。
+func (s *Server) resolveTouchHardParams(root string, args map[string]any) (string, string, []string, error) {
+	touchRaw := argString(args, "touchscreen")
+	backendRaw := argString(args, "backend_entry")
+	var specTouch, specBackend string
+	if env, err := s.syncFor(root).LoadSpec(); err == nil && env.Spec != nil {
+		var err2 error
+		specTouch, err2 = touchscreen.ParseSpecTouchscreen(env.Spec)
+		if err2 != nil {
+			return "", "", nil, apierr.Invalid(err2.Error())
+		}
+		specBackend, err2 = touchscreen.ParseSpecBackendEntry(env.Spec)
+		if err2 != nil {
+			return "", "", nil, apierr.Invalid(err2.Error())
+		}
+	}
+	if touchRaw == "" {
+		touchRaw = specTouch
+	}
+	if backendRaw == "" {
+		backendRaw = specBackend
+	}
+	touch, err := touchscreen.NormalizeTouch(touchRaw)
+	if err != nil {
+		return "", "", nil, apierr.Invalid(err.Error())
+	}
+	backend, err := touchscreen.NormalizeBackendEntry(backendRaw)
+	if err != nil {
+		return "", "", nil, apierr.Invalid(err.Error())
+	}
+	if err := touchscreen.ValidateCombo(touch, backend); err != nil {
+		return "", "", nil, apierr.Invalid(err.Error())
+	}
+	var warns []string
+	if touch == "" {
+		warns = append(warns, "未确认是否触屏，已按非触屏兜底生成工程（默认后台入口为连续点击5次）；请先与用户确认触屏，再按确认值同步规格")
+	} else if touch == touchscreen.Touch && backend == "" {
+		warns = append(warns, "触屏设备未确认后台入口：禁止用连续点击5次，请先与用户确认长按+PIN/物理键组合/MCU按钮/菜单连击四选一，并写入规格 hardware.backend_entry")
+	}
+	return touch, backend, warns, nil
+}
+
+// parseSpecSerial 从规格 hardware.serial 取端口/波特率（平铺与嵌套兼容）。
+func parseSpecSerial(spec map[string]any) (string, int) {
+	port := ""
+	baud := 0
+	if v, ok := spec["hardware.serial.port"].(string); ok {
+		port = v
+	}
+	if v, ok := spec["hardware.serial.baud_rate"].(float64); ok {
+		baud = int(v)
+	}
+	hardware, _ := spec["hardware"].(map[string]any)
+	if hardware != nil {
+		serial, _ := hardware["serial"].(map[string]any)
+		if serial != nil {
+			if port == "" {
+				if v, ok := serial["port"].(string); ok {
+					port = v
+				}
+			}
+			if baud == 0 {
+				if v, ok := serial["baud_rate"].(float64); ok {
+					baud = int(v)
+				}
+			}
+		}
+		if port == "" {
+			if v, ok := hardware["port"].(string); ok {
+				port = v
+			}
+		}
+	}
+	// 串口顶层平铺兼容（与 hardware.serial 同形）
+	if port == "" {
+		if v, ok := spec["serial.port"].(string); ok {
+			port = v
+		}
+	}
+	if baud == 0 {
+		if v, ok := spec["serial.baud_rate"].(float64); ok {
+			baud = int(v)
+		}
+	}
+	return port, baud
 }
 
 // commitCheckpoint 提交本地 git 检查点；失败记到 stderr 并继续（stdio 模式下 stdout 是协议通道不可写）。

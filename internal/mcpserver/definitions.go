@@ -22,10 +22,15 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "arena.init",
-			"description": "初始化本地 Godot 工程脚手架（规范文件、骨架、导出预设、git），并登记云端项目取 project_id（离线时本地先行）。orientation 为屏幕方向硬参数（横屏/竖屏），须先与用户确认再传入，落盘为 project.godot [display] 与 Android 方向锁；模板名带方向时可推断，未显式传入时回退横屏并告警。",
+			"description": "初始化本地 Godot 工程脚手架（规范文件、骨架、导出预设、git），并登记云端项目取 project_id（离线时本地先行）。仅适用于 A线（Android+MCU）；B线（纯 MCU 复用 PCB）不走本工具。orientation/串口端口波特率/触屏三项为硬参数，须先与用户确认再传入（模板推断不替代确认）：orientation 落盘为 project.godot [display] 与 Android 方向锁，未传入回退横屏并告警；serial_port/serial_baud_rate 落盘为 scripts/serial_config.json，未传入按默认兜底并告警，不得当真机交付值；touchscreen=触屏时禁止 backend_entry=5click，未传入按非触屏兜底并告警。product_type=pure_mcu 直接拒绝并指引附录 A。",
 			"inputSchema": obj(map[string]any{
 				"project_id": projectID, "name": str, "template": str, "project_root": projectRoot,
 				"orientation": map[string]any{"type": "string", "enum": []string{"landscape", "portrait", "横屏", "竖屏"}, "description": "屏幕方向硬参数：横屏或竖屏，须先与用户确认"},
+				"product_type": map[string]any{"type": "string", "enum": []string{"android_mcu", "pure_mcu"}, "description": "产品线硬参数：A线 android_mcu 或 B线 pure_mcu；B线不走 arena.init，缺省 A线"},
+				"serial_port": map[string]any{"type": "string", "description": "串口端口硬参数：真实硬件端口（如 ttyS0/ttyUSB0），须先与用户确认；未传入按 ttyS0 兜底并告警"},
+				"serial_baud_rate": map[string]any{"type": "integer", "description": "串口波特率硬参数：真实硬件波特率（如 9600/57600/115200），须先与用户确认；未传入按 115200 兜底并告警"},
+				"touchscreen": map[string]any{"type": "string", "enum": []string{"touch", "non_touch", "触屏", "非触屏"}, "description": "触屏硬参数：touch 或 non_touch，须先与用户确认；触屏时禁止用连续点击5次入口"},
+				"backend_entry": map[string]any{"type": "string", "enum": []string{"5click", "long_press_pin", "physical_combo", "mcu_button", "menu_combo"}, "description": "后台入口硬参数：触屏时必填 5click 以外的项（长按+PIN/物理键组合/MCU按钮/菜单连击）"},
 				"local_serial": map[string]any{"type": "boolean"}, "cloud_tunnel": map[string]any{"type": "boolean"},
 			}),
 		},
