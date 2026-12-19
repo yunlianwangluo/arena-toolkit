@@ -139,7 +139,7 @@ func runInstall(argv []string) {
 		fatal(err)
 	}
 	if os.Getenv("ARENA_API_KEY") == "" {
-		fmt.Fprintln(os.Stderr, "提示: 未检测到 ARENA_API_KEY。平台能力（规则束/规格同步/素材生成/AAR 下载/分享）需要先到 https://ga.ccar.fun 登录后在「API Key」页面申请 Key，并设置环境变量 ARENA_API_KEY 后重新运行 install 写入配置。")
+		fmt.Fprintln(os.Stderr, "提示: 未检测到 ARENA_API_KEY。平台能力（规则束/规格同步/素材生成/AAR 下载/分享）需要先到 https://gf.ccar.fun 登录后在「API Key」页面申请 Key，并设置环境变量 ARENA_API_KEY 后重新运行 install 写入配置。")
 	}
 	printJSON(result)
 }

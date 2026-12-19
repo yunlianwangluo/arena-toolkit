@@ -4,7 +4,7 @@ GameArena 街机游戏平台的本地开发工具包。它把「云端平台能�
 
 交付物是**可实际销售、持续运营的商用街机产品**，不是 demo 或样机。
 
-- 平台官网 / API Key 申请：<https://ga.ccar.fun>
+- 平台官网 / API Key 申请：<https://gf.ccar.fun>
 - 自研 OTA 云服务（可选，自行部署）：<https://www.ccar.fun>
 
 ## 它解决什么问题
@@ -32,7 +32,7 @@ GameArena 街机游戏平台的本地开发工具包。它把「云端平台能�
 
 ### 1. 申请 API Key
 
-登录 <https://ga.ccar.fun> → 「API Key」页面新建 Key，按用途勾选作用域（`rules:read`、`project:readwrite`、`assets:generate`、`aar:download`、`shares:create`）。明文只显示一次，存进密码管理器，**不要写进工程文件或提交 git**。
+登录 <https://gf.ccar.fun> → 「API Key」页面新建 Key，按用途勾选作用域（`rules:read`、`project:readwrite`、`assets:generate`、`aar:download`、`shares:create`）。明文只显示一次，存进密码管理器，**不要写进工程文件或提交 git**。
 
 ### 2. 构建
 
@@ -112,7 +112,7 @@ arena version
 | 变量 | 说明 |
 |---|---|
 | `ARENA_API_KEY` | 平台 API Key（`ak_` 前缀）。缺失时云端调用返回 `unauthorized`；本地能力（check/build/preview/脚手架）不依赖 |
-| `ARENA_GATEWAY_URL` | 覆盖云端网关地址，缺省 `https://ga.ccar.fun`（自托管/本地联调用） |
+| `ARENA_GATEWAY_URL` | 覆盖云端网关地址，缺省 `https://gf.ccar.fun`（自托管/本地联调用） |
 | `ARENA_PROJECT_ROOT` | 默认工程根目录，缺省为 MCP Server 工作目录 |
 | `ARENA_CLI_TARGETS` | CLI `build` 的构建目标，逗号分隔 |
 | `ARENA_CODEX_CONFIG` | 覆盖 Codex 配置文件路径，缺省 `~/.codex/config.toml` |

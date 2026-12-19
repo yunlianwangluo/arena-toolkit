@@ -54,7 +54,7 @@ description: 在本地 Godot 工程中开发真实机台街机游戏：先拉取
 ## 0. 接入前置：先申请 API Key
 
 - 平台能力（规则束、规格/资源同步、云端素材生成、桥接 AAR 下载、分享登记）都需要 API Key 鉴权；未配置或已过期的 Key 调用云端会返回 `unauthorized`。本地能力（check、build、preview、脚手架生成）不依赖 Key。
-- 申请方式：打开平台 `https://ga.ccar.fun` 注册/登录账号，进入「API Key」页面新建 Key，按用途勾选作用域（`rules:read`、`project:readwrite`、`assets:generate`、`aar:download`、`shares:create`）；明文只显示一次，立即保存到密码管理器，不要写进工程文件或提交 git。
+- 申请方式：打开平台 `https://gf.ccar.fun` 注册/登录账号，进入「API Key」页面新建 Key，按用途勾选作用域（`rules:read`、`project:readwrite`、`assets:generate`、`aar:download`、`shares:create`）；明文只显示一次，立即保存到密码管理器，不要写进工程文件或提交 git。
 - 配置方式：把 Key 设为环境变量 `ARENA_API_KEY`（或写入 MCP 客户端配置的 env 后重跑 `arena install --client <客户端>`），再开始下面的流程；不要向用户索要明文 Key 回显到对话里。
 - 若调用返回 `unauthorized`：先确认 `ARENA_API_KEY` 已设置且未过期/吊销，缺失时按上一步先申请，不要反复重试。
 

@@ -32,7 +32,7 @@ type Client struct {
 }
 
 // DefaultGatewayURL 开源包固定接入的官方云端地址；ARENA_GATEWAY_URL 可覆盖（自托管/本地联调）。
-const DefaultGatewayURL = "https://ga.ccar.fun"
+const DefaultGatewayURL = "https://gf.ccar.fun"
 
 // NewFromEnv 从环境变量构造：ARENA_GATEWAY_URL（缺省 DefaultGatewayURL）、
 // ARENA_API_KEY（ak_ 前缀明文，缺失时云端调用返回 unauthorized）。
@@ -533,7 +533,7 @@ func statusError(status int, body []byte) *apierr.Error {
 	message := http.StatusText(status)
 	details := map[string]any{"status": status}
 	if code == apierr.CodeUnauthorized {
-		details["hint"] = "未配置或无效的 API Key：请到 https://ga.ccar.fun 登录后在「API Key」页面申请 Key 并设置环境变量 ARENA_API_KEY（已配置时请确认未过期/未吊销）"
+		details["hint"] = "未配置或无效的 API Key：请到 https://gf.ccar.fun 登录后在「API Key」页面申请 Key 并设置环境变量 ARENA_API_KEY（已配置时请确认未过期/未吊销）"
 	}
 	var envelope struct {
 		Error struct {

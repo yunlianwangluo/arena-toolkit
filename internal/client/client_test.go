@@ -20,8 +20,8 @@ func TestNewFromEnvDefaultGatewayURL(t *testing.T) {
 	if got := NewFromEnv().BaseURL; got != DefaultGatewayURL {
 		t.Fatalf("default gateway = %q, want %q", got, DefaultGatewayURL)
 	}
-	if DefaultGatewayURL != "https://ga.ccar.fun" {
-		t.Fatalf("DefaultGatewayURL = %q, want https://ga.ccar.fun", DefaultGatewayURL)
+	if DefaultGatewayURL != "https://gf.ccar.fun" {
+		t.Fatalf("DefaultGatewayURL = %q, want https://gf.ccar.fun", DefaultGatewayURL)
 	}
 	t.Setenv("ARENA_GATEWAY_URL", "http://127.0.0.1:9100/")
 	if got := NewFromEnv().BaseURL; got != "http://127.0.0.1:9100" {
@@ -98,7 +98,7 @@ func TestStatusErrorUnauthorizedHint(t *testing.T) {
 		t.Fatalf("code = %q", err.Code)
 	}
 	hint, _ := err.Details["hint"].(string)
-	if !strings.Contains(hint, "https://ga.ccar.fun") || !strings.Contains(hint, "ARENA_API_KEY") {
+	if !strings.Contains(hint, "https://gf.ccar.fun") || !strings.Contains(hint, "ARENA_API_KEY") {
 		t.Fatalf("hint missing apply guidance: %q", hint)
 	}
 }
