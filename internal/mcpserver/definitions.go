@@ -138,7 +138,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "arena.share_web",
-			"description": "本地构建 Web→打包→云端登记取直传授权→预签名直传→确认生效，返回分享链接（可过期/吊销，独立子域托管）。作用域 shares:create。",
+			"description": "本地构建 Web→打包→云端登记取直传授权→预签名直传→确认生效；随后用游戏主题图生成竖版推广海报（预留区域写入试玩二维码与街机工坊信息），保存至 OSS 并绑定分享。图片生成消耗账号积分一次，后续分享复用已保存海报不再计费（额外需 assets:generate 作用域）。返回分享链接、海报资产 id 与本地海报路径；海报失败时带出 poster_error 不阻断分享。",
 			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot, "spec_version": map[string]any{"type": "integer"}}),
 		},
 		{

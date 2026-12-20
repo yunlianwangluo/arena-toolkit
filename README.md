@@ -19,7 +19,7 @@ GameArena 街机游戏平台的本地开发工具包。它把「云端平台能�
 | 构建 | 多目标导出：web / android / arcade / 本机 windows·macos·linux |
 | 试玩 | 直接拉起本机可运行版本，无需打开 Godot 编辑器 |
 | 真机 | 按 Godot 版本从云端拉取并装配桥接 AAR（Android + IO 板架构） |
-| 分享 | Web 构建打包上传，返回可过期/吊销的分享链接 |
+| 分享 | Web 构建打包上传，返回可过期/吊销的分享链接；Agent 侧用游戏主题图生成推广海报（二维码+平台信息）保存至 OSS |
 
 ## 两个可执行文件
 
@@ -41,7 +41,7 @@ go build -o arena.exe ./cmd/arena
 go build -o arena-mcp.exe ./cmd/arena-mcp
 ```
 
-纯 Go 标准库实现，无第三方依赖，要求 Go 1.26+。
+纯 Go 实现（仅依赖 `go-qrcode` 与 `golang.org/x/image` 做二维码和图片合成），要求 Go 1.26+。
 
 ### 3. 注册到 MCP 客户端
 
@@ -93,7 +93,7 @@ arena install --client claude-code   # 或 codex / cursor / trae
 | `arena.preview` | 拉起已构建的本机版本（native）或托管 Web 产物（`mode=web`） |
 | `arena.preview_stop` | 停止预览会话 |
 | `arena.aar_fetch` | 按 Godot 版本从云端拉取桥接 AAR 并装配到 `addons/game_arena_bridge/`，Android 真机构建前必做 |
-| `arena.share_web` | Web 构建 → 打包 → 预签名直传 → 返回分享链接 |
+| `arena.share_web` | Web 构建 → 打包 → 预签名直传 → 确认生效 → 用游戏主题图生成推广海报（二维码+街机工坊信息）并保存 OSS；生成海报消耗账号积分一次，后续分享复用已存海报不再计费 |
 | `arena.update` | 按受管清单刷新平台文件到当前二进制内嵌模板版本（用户改过的文件跳过并记冲突） |
 
 ## CLI 子命令

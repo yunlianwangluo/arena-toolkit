@@ -1,0 +1,163 @@
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"mime"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gamearena/arena-toolkit/internal/apierr"
+	"github.com/gamearena/arena-toolkit/internal/poster"
+)
+
+// posterPollTimeout 海报底图生成轮询总预算；超时不阻断分享，只返回警告由用户重试。
+const posterPollTimeout = 5 * time.Minute
+
+// sharePosterResult Agent 侧生成并上传的推广海报结果。
+type sharePosterResult struct {
+	AssetID   string
+	LocalPath string
+}
+
+// generateSharePoster 通过游戏主题图生成推广底图，合成二维码与街机工坊信息后保存到 OSS。
+// 图片生成使用当前 API Key 所属账号的积分（任务幂等键绑定 share_id，一次分享只计费一次）。
+func (s *Server) generateSharePoster(ctx context.Context, root, projectID, shareID, shareURL string) (sharePosterResult, error) {
+	syncSvc := s.syncFor(root)
+	specEnv, err := syncSvc.LoadSpec()
+	if err != nil {
+		// 本地规格缺失只影响提示词上下文，不阻断分享海报生成，显式记录原因便于排查。
+		fmt.Fprintf(os.Stderr, "arena.share_web poster: load local spec failed (project_id=%s): %v\n", projectID, err)
+	}
+	resEnv, resErr := syncSvc.LoadResources()
+	if resErr != nil {
+		fmt.Fprintf(os.Stderr, "arena.share_web poster: load local resources failed (project_id=%s): %v\n", projectID, resErr)
+	}
+	theme, ok := poster.SelectTheme(s.themeCandidates(root, syncSvc, resEnv))
+	if !ok {
+		return sharePosterResult{}, apierr.Unavailable("未找到可用的游戏主题图（先在 assets/ 准备场景/封面等图片素材）")
+	}
+	themeAssetID, err := s.resolveThemeAssetID(ctx, projectID, theme)
+	if err != nil {
+		return sharePosterResult{}, err
+	}
+	prompt := poster.BuildPosterPrompt(specEnv.Spec, theme)
+	payload := map[string]any{
+		"capability": "image_to_image",
+		"input": map[string]any{
+			"content_image_asset_id": themeAssetID,
+			"prompt":                 prompt,
+			"resolution":             "768:1024",
+		},
+	}
+	taskID, err := s.Client.CreateAssetTaskWithKey(ctx, payload, "arena-share-poster-"+shareID)
+	if err != nil {
+		return sharePosterResult{}, err
+	}
+	generatedAssetID, err := s.waitPosterTask(ctx, taskID)
+	if err != nil {
+		return sharePosterResult{}, err
+	}
+	url, err := s.Client.AssetDownloadURL(ctx, generatedAssetID)
+	if err != nil {
+		return sharePosterResult{}, err
+	}
+	baseImage, err := s.Client.DownloadBytes(ctx, url)
+	if err != nil {
+		return sharePosterResult{}, err
+	}
+	posterBytes, err := poster.Compose(poster.Options{
+		BaseImage: baseImage,
+		ShareURL:  shareURL,
+		Host:      gatewayHost(s.Client.BaseURL),
+	})
+	if err != nil {
+		return sharePosterResult{}, apierr.Wrap(err, apierr.CodeUnavailable, "合成推广海报失败")
+	}
+	relPath := filepath.ToSlash(filepath.Join(".game-arena", "share", "posters", shareID+".png"))
+	localPath := filepath.Join(root, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
+		return sharePosterResult{}, apierr.Wrap(err, apierr.CodeUnavailable, "保存推广海报失败")
+	}
+	if err := os.WriteFile(localPath, posterBytes, 0o644); err != nil {
+		return sharePosterResult{}, apierr.Wrap(err, apierr.CodeUnavailable, "保存推广海报失败")
+	}
+	uploaded, err := s.Client.UploadAsset(ctx, localPath, "推广海报-"+shareID, "image", "image/png", map[string]any{
+		"source":     "arena-toolkit share poster",
+		"project_id": projectID,
+		"share_id":   shareID,
+	})
+	if err != nil {
+		return sharePosterResult{}, err
+	}
+	if uploaded.ID == "" || uploaded.Status != "ACTIVE" {
+		return sharePosterResult{}, apierr.New(apierr.CodeUpstreamFailure, "推广海报上传未生效: "+uploaded.Status)
+	}
+	if _, err := s.Client.BindSharePoster(ctx, projectID, shareID, uploaded.ID); err != nil {
+		return sharePosterResult{}, err
+	}
+	return sharePosterResult{AssetID: uploaded.ID, LocalPath: relPath}, nil
+}
+
+// resolveThemeAssetID 优先从本地主题图重新上传获取新 asset_id，本地缺失时退回云端 asset_id。
+func (s *Server) resolveThemeAssetID(ctx context.Context, projectID string, theme poster.ThemeCandidate) (string, error) {
+	if theme.LocalPath != "" {
+		uploaded, err := s.Client.UploadAsset(ctx, theme.LocalPath, theme.Name, "image", mime.TypeByExtension(strings.ToLower(filepath.Ext(theme.LocalPath))), map[string]any{
+			"source":     "arena-toolkit share poster theme",
+			"project_id": projectID,
+			"role":       theme.Role,
+		})
+		if err != nil {
+			if theme.AssetID != "" {
+				return theme.AssetID, nil
+			}
+			return "", err
+		}
+		if uploaded.ID != "" && uploaded.Status == "ACTIVE" {
+			return uploaded.ID, nil
+		}
+		if theme.AssetID != "" {
+			return theme.AssetID, nil
+		}
+		return "", apierr.Unavailable("游戏主题图上传未生效: " + uploaded.Status)
+	}
+	if theme.AssetID != "" {
+		return theme.AssetID, nil
+	}
+	return "", apierr.Unavailable("游戏主题图缺少本地文件与云端资产引用")
+}
+
+// waitPosterTask 轮询云端生成任务直至成功并返回结果资产 id。
+func (s *Server) waitPosterTask(ctx context.Context, taskID string) (string, error) {
+	deadlineCtx, cancel := context.WithTimeout(ctx, posterPollTimeout)
+	defer cancel()
+	interval := 2 * time.Second
+	for {
+		state, err := s.Client.GetAssetTask(deadlineCtx, taskID)
+		if err != nil {
+			return "", err
+		}
+		switch state.Status {
+		case "SUCCEEDED", "ARCHIVED":
+			for _, output := range state.Outputs {
+				if output.Role == "result" && output.AssetID != "" {
+					return output.AssetID, nil
+				}
+			}
+			return "", apierr.New(apierr.CodeUpstreamFailure, "推广海报生成任务没有结果资产")
+		case "FAILED", "CANCELLED":
+			message := firstNonEmpty(state.ErrorMessage, state.ErrorCode, state.Status)
+			return "", apierr.New(apierr.CodeUpstreamFailure, "推广海报生成失败: "+message)
+		}
+		select {
+		case <-deadlineCtx.Done():
+			return "", apierr.Timeout("推广海报生成超时").WithDetails(map[string]any{"cloud_task_id": taskID})
+		case <-time.After(interval):
+		}
+		if interval < 5*time.Second {
+			interval += time.Second
+		}
+	}
+}

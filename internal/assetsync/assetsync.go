@@ -370,6 +370,11 @@ type ManifestItem struct {
 	AssetVersionID string `json:"asset_version_id,omitempty"`
 }
 
+// LoadManifest 读取工程 assets/manifest.json 条目；文件缺失或损坏时返回空列表。
+func (s *Service) LoadManifest() []ManifestItem {
+	return loadManifest(s.Root)
+}
+
 // validRole 校验素材 role 命名：只允许字母、数字、下划线、连字符。
 // role 会拼进本地文件路径，含分隔符或 .. 的取值必须在下载前拒绝（防路径穿越逃逸出工程）。
 func validRole(role string) bool {

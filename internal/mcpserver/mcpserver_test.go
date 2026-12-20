@@ -3,6 +3,9 @@ package mcpserver_test
 import (
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,12 +26,13 @@ import (
 
 // fakeCloud 模拟网关+game/asset 服务的契约端点（与 client 的线格式一一对应）。
 type fakeCloud struct {
-	specVersion int
-	spec        map[string]any
-	items       []any
-	shareSHA    string
-	uploadSHA   string
-	uploadSize  int64
+	specVersion      int
+	spec             map[string]any
+	items            []any
+	shareSHA         string
+	uploadSHA        string
+	uploadSize       int64
+	boundPosterAsset string
 }
 
 func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
@@ -53,6 +57,7 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 			"status": "CONFIRMED", "asset_id": "a1", "asset_version_id": "v1", "order": 0,
 		}},
 	}
+	posterBasePNG := testPosterBasePNG(t)
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, status int, body any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -177,11 +182,100 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 		write(w, http.StatusCreated, map[string]any{"id": "task1"})
 	}))
 	mux.HandleFunc("GET /api/tasks/task1", authed(func(w http.ResponseWriter, r *http.Request) {
-		write(w, http.StatusOK, map[string]any{"status": "SUCCEEDED", "progress": 100})
+		write(w, http.StatusOK, map[string]any{
+			"status": "SUCCEEDED", "progress": 100,
+			"outputs": []any{
+				map[string]any{"asset_id": "generated-preview", "role": "preview", "sort_order": 0},
+				map[string]any{"asset_id": "generated-poster", "role": "result", "sort_order": 0},
+			},
+		})
+	}))
+	mux.HandleFunc("POST /api/assets", authed(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			write(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
+			return
+		}
+		id := "theme-asset-1"
+		if strings.Contains(payload.Name, "推广海报") {
+			id = "poster-asset-1"
+		}
+		write(w, http.StatusCreated, map[string]any{
+			"id": id, "type": "image", "name": payload.Name, "status": "DRAFT",
+			"oss_key": "gamearena/deliver/d1/assets/" + id + ".png",
+		})
+	}))
+	mux.HandleFunc("GET /api/uploads/authorize", authed(func(w http.ResponseWriter, r *http.Request) {
+		write(w, http.StatusOK, map[string]any{
+			"accessid": "akid", "host": "http://" + r.Host + "/oss",
+			"policy": "p", "signature": "s", "dir": "gamearena/deliver/d1/assets",
+		})
+	}))
+	mux.HandleFunc("POST /oss", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			http.Error(w, "read upload body failed", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("POST /api/assets/{id}/confirm", authed(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		write(w, http.StatusOK, map[string]any{
+			"id": id, "type": "image", "name": "uploaded", "status": "ACTIVE",
+			"oss_key": "gamearena/deliver/d1/assets/" + id + ".png", "size": 1024, "mime_type": "image/png",
+		})
+	}))
+	mux.HandleFunc("GET /api/assets/generated-poster/download", authed(func(w http.ResponseWriter, r *http.Request) {
+		write(w, http.StatusOK, map[string]any{"url": "/files/generated-poster.png"})
+	}))
+	mux.HandleFunc("GET /files/generated-poster.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		if _, err := w.Write(posterBasePNG); err != nil {
+			return
+		}
+	})
+	mux.HandleFunc("POST /api/game/projects/p1/shares/share1/poster", authed(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AssetID string `json:"asset_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			write(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
+			return
+		}
+		fc.boundPosterAsset = req.AssetID
+		write(w, http.StatusOK, map[string]any{
+			"share_id": "share1", "state": "ACTIVE", "poster_asset_id": req.AssetID,
+		})
 	}))
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return server, fc
+}
+
+// testPosterBasePNG 构造 image_to_image 返回的竖版底图测试图。
+func testPosterBasePNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 48, 64))
+	for y := 0; y < 64; y += 1 {
+		for x := 0; x < 48; x += 1 {
+			img.SetNRGBA(x, y, color.NRGBA{R: 80, G: 60, B: 140, A: 255})
+		}
+	}
+	file, err := os.CreateTemp(t.TempDir(), "poster-base-*.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, img); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func newTestServer(t *testing.T, root string) *mcpserver.Server {
@@ -406,6 +500,24 @@ func TestMCPShareWebFlow(t *testing.T) {
 	callOK(t, srv, "arena.init", map[string]any{
 		"project_root": root, "name": "测试游戏", "template": "益智消除类", "local_serial": true, "cloud_tunnel": false,
 	})
+	// 准备本地游戏主题图与 manifest，供 Agent 侧海报生成挑选并上传。
+	sceneDir := filepath.Join(root, "assets", "scene")
+	if err := os.MkdirAll(sceneDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sceneDir, "scene.png"), testPosterBasePNG(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(map[string]any{"items": []any{map[string]any{
+		"role": "scene", "path": "assets/scene/scene.png", "sha256": "x",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "assets", "manifest.json"), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	out := callOK(t, srv, "arena.share_web", map[string]any{"project_root": root})
 	if out["share_id"] != "share1" {
 		t.Fatalf("unexpected share result: %v", out)
@@ -422,6 +534,27 @@ func TestMCPShareWebFlow(t *testing.T) {
 	}
 	if out["zip_sha256"] != fc.shareSHA {
 		t.Fatalf("result zip_sha256 mismatch: %v vs registered %q", out["zip_sha256"], fc.shareSHA)
+	}
+	if out["poster_asset_id"] != "poster-asset-1" || fc.boundPosterAsset != "poster-asset-1" {
+		t.Fatalf("poster not generated/bound: out=%v bound=%q", out, fc.boundPosterAsset)
+	}
+	if out["poster_error"] != nil {
+		t.Fatalf("unexpected poster_error: %v", out["poster_error"])
+	}
+	posterPath, _ := out["poster_path"].(string)
+	if posterPath == "" {
+		t.Fatalf("missing poster_path: %v", out)
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(posterPath)))
+	if err != nil {
+		t.Fatalf("local poster missing: %v", err)
+	}
+	posterImg, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decode local poster: %v", err)
+	}
+	if posterImg.Bounds().Dx() != 1080 || posterImg.Bounds().Dy() != 1440 {
+		t.Fatalf("poster size = %dx%d", posterImg.Bounds().Dx(), posterImg.Bounds().Dy())
 	}
 }
 

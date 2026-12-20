@@ -1,0 +1,138 @@
+package poster
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ThemeCandidate 可作为海报生成输入图候选的游戏美术素材。
+// LocalPath 优先（每次从本地文件重新上传换新 asset_id，规避云端素材过期）；
+// AssetID 仅在本地文件缺失时兜底。
+type ThemeCandidate struct {
+	Role        string
+	Name        string
+	Description string
+	AssetID     string
+	LocalPath   string
+}
+
+// SelectTheme 从候选素材中挑选最能代表游戏主题的整屏图（场景背景 > 封面/主题 > logo）。
+func SelectTheme(candidates []ThemeCandidate) (ThemeCandidate, bool) {
+	best := ThemeCandidate{}
+	bestScore := -1 << 30
+	found := false
+	for _, candidate := range candidates {
+		if candidate.LocalPath == "" && candidate.AssetID == "" {
+			continue
+		}
+		score := themeScore(candidate)
+		if !found || score > bestScore {
+			best = candidate
+			bestScore = score
+			found = true
+		}
+	}
+	return best, found
+}
+
+func themeScore(c ThemeCandidate) int {
+	role := strings.ToLower(strings.TrimSpace(c.Role))
+	text := strings.ToLower(c.Role + " " + c.Name + " " + c.Description)
+	score := 0
+	if c.LocalPath != "" {
+		score += 20
+	}
+	if c.AssetID != "" {
+		score += 10
+	}
+	switch role {
+	case "scene_bg", "scene", "background", "bg", "key_visual", "cover":
+		score += 100
+	case "game_logo", "logo":
+		score += 60
+	}
+	if strings.Contains(text, "主题") || strings.Contains(text, "封面") || strings.Contains(text, "主视觉") ||
+		strings.Contains(text, "key visual") || strings.Contains(text, "poster") || strings.Contains(text, "cover") {
+		score += 70
+	}
+	if strings.Contains(role, "scene") || strings.Contains(role, "background") {
+		score += 50
+	}
+	if strings.Contains(role, "logo") {
+		score += 40
+	}
+	if strings.Contains(role, "character") || strings.Contains(role, "hero") || strings.Contains(role, "player") {
+		score += 30
+	}
+	if strings.Contains(role, "intro_frame") {
+		score += 25
+	}
+	if strings.Contains(role, "sprite") || strings.Contains(role, "sheet") || strings.Contains(role, "animation") ||
+		strings.Contains(role, "frames") || strings.Contains(role, "turnaround") {
+		score -= 70
+	}
+	if strings.Contains(role, "hazard") || strings.Contains(role, "ui") || strings.Contains(role, "ground_texture") ||
+		strings.Contains(role, "sfx") || strings.Contains(role, "bgm") || strings.Contains(role, "audio") {
+		score -= 55
+	}
+	if strings.Contains(role, "tile") || strings.Contains(role, "note") || strings.Contains(role, "lane") ||
+		strings.Contains(role, "target") {
+		score -= 35
+	}
+	return score
+}
+
+func slotText(spec map[string]any, key string) string {
+	if spec == nil {
+		return ""
+	}
+	if value, ok := spec[key]; ok && value != nil {
+		return strings.TrimSpace(fmt.Sprint(value))
+	}
+	parts := strings.Split(key, ".")
+	var current any = spec
+	for _, part := range parts {
+		object, ok := current.(map[string]any)
+		if !ok {
+			return ""
+		}
+		current, ok = object[part]
+		if !ok || current == nil {
+			return ""
+		}
+	}
+	return strings.TrimSpace(fmt.Sprint(current))
+}
+
+func clampRunes(text string, limit int) string {
+	runes := []rune(strings.TrimSpace(text))
+	if limit <= 0 || len(runes) <= limit {
+		return string(runes)
+	}
+	return string(runes[:limit])
+}
+
+// BuildPosterPrompt 构造 image_to_image 提示词：沿用主题图风格，并在底部预留二维码/平台信息区。
+func BuildPosterPrompt(spec map[string]any, theme ThemeCandidate) string {
+	parts := []string{
+		"请以这张游戏主题图为基础，创作一张竖版 3:4 的游戏推广海报。",
+		"延续原图的美术风格、角色、场景与配色，构图饱满有吸引力，强化光影与动感，突出游戏主题。",
+	}
+	if title := slotText(spec, "title"); title != "" {
+		parts = append(parts, "游戏名："+clampRunes(title, 40))
+	}
+	if goal := slotText(spec, "goal"); goal != "" {
+		parts = append(parts, "玩法："+clampRunes(goal, 120))
+	}
+	if style := slotText(spec, "presentation.art_style"); style != "" {
+		parts = append(parts, "美术风格："+clampRunes(style, 40))
+	}
+	if description := strings.TrimSpace(theme.Description); description != "" {
+		parts = append(parts, "主题元素："+clampRunes(description, 60))
+	}
+	parts = append(parts,
+		"画面下方约四分之一区域保持简洁干净（深色柔和渐变或纯色留白），不要放主体、不要放文字与二维码，用于后期叠加二维码和平台信息。",
+		"整张海报不要出现任何文字、数字、水印或二维码。",
+	)
+	return clampRunes(strings.Join(parts, ""), 1024)
+}

@@ -215,10 +215,15 @@ func (c *Client) DownloadBytes(ctx context.Context, rawURL string) ([]byte, erro
 // CreateAssetTask 提交云生成任务（通道 A），返回云端 task id。
 // 每次提交生成独立幂等键（服务端必填）：同一工具调用内的云端重试靠它命中同一任务。
 func (c *Client) CreateAssetTask(ctx context.Context, payload any) (string, error) {
+	return c.CreateAssetTaskWithKey(ctx, payload, newIdempotencyKey())
+}
+
+// CreateAssetTaskWithKey 以指定幂等键提交云生成任务：同键重复提交返回同一任务，不会重复计费。
+func (c *Client) CreateAssetTaskWithKey(ctx context.Context, payload any, idempotencyKey string) (string, error) {
 	ctx, cancel := c.shortCtx(ctx)
 	defer cancel()
 	var out map[string]any
-	headers := map[string]string{"Idempotency-Key": newIdempotencyKey()}
+	headers := map[string]string{"Idempotency-Key": idempotencyKey}
 	if err := c.doJSONHeaders(ctx, http.MethodPost, "/api/tasks", payload, headers, &out); err != nil {
 		return "", err
 	}
@@ -230,10 +235,20 @@ func (c *Client) CreateAssetTask(ctx context.Context, payload any) (string, erro
 	return "", apierr.New(apierr.CodeUpstreamFailure, "create asset task returned no task id")
 }
 
-// AssetTaskState 云生成任务状态视图。
+// AssetTaskOutput 云生成任务输出资产引用。
+type AssetTaskOutput struct {
+	AssetID   string `json:"asset_id"`
+	Role      string `json:"role"`
+	SortOrder int    `json:"sort_order"`
+}
+
+// AssetTaskState 云生成任务状态视图（含输出资产引用与失败原因）。
 type AssetTaskState struct {
-	Status   string `json:"status"`
-	Progress int    `json:"progress"`
+	Status       string            `json:"status"`
+	Progress     int               `json:"progress"`
+	Outputs      []AssetTaskOutput `json:"outputs"`
+	ErrorCode    string            `json:"error_code,omitempty"`
+	ErrorMessage string            `json:"error_message,omitempty"`
 }
 
 // GetAssetTask 查询云生成任务状态。
@@ -300,6 +315,16 @@ func (c *Client) ConfirmShare(ctx context.Context, projectID, shareID string) (m
 	defer cancel()
 	var out map[string]any
 	err := c.doJSON(ctx, http.MethodPost, "/api/game/projects/"+projectID+"/shares/"+shareID+"/confirm", map[string]any{}, &out)
+	return out, err
+}
+
+// BindSharePoster 把 Agent 生成并上传 OSS 的推广海报资产绑定到分享记录。
+func (c *Client) BindSharePoster(ctx context.Context, projectID, shareID, assetID string) (map[string]any, error) {
+	ctx, cancel := c.shortCtx(ctx)
+	defer cancel()
+	var out map[string]any
+	err := c.doJSON(ctx, http.MethodPost, "/api/game/projects/"+projectID+"/shares/"+shareID+"/poster",
+		map[string]any{"asset_id": assetID}, &out)
 	return out, err
 }
 
