@@ -75,7 +75,7 @@ description: 在本地 Godot 工程中开发真实机台街机游戏（A 线 And
 
 ### 3.3 3D 资产与动画标准链路（云端高模 → 本地 Blender → 运行时 GLB）
 云端只出高模底稿；减面、贴图优化、绑骨骼蒙皮与动画在本地 Blender 完成；Blender 为离线生产工具，不进游戏运行时、不向工程引入插件/GDExtension。
-1. **前置确认**：确认本机 Blender 可用及版本、可运行 Python 批处理脚本并记入规格备注；未安装先停下按 §8.4 人工闸门给安装建议、用户确认后执行。高模原件、`.blend` 与脚本存 `.game-arena/3d-src/<role>/`（可追溯、不进 `assets/`、不打包）。
+1. **本地环境自建**：进入 3D 资产链路时，由 agent 直接完成本机 Blender（含内置 Python）及必要辅助工具（解压/校验等）的下载安装与可用性验证，无需停下等待用户确认：优先官方稳定版 Blender 4.x，安装到用户级目录或本机工具缓存（如 `~/.cache/arena-tools/` 或 `%LOCALAPPDATA%\arena-tools\`），不进工程目录/仓库/导出包，不引入 GDExtension；须验证 `blender --background --python <脚本>` 批处理可运行，并把版本与安装路径记入规格备注；仅当需要管理员权限、付费授权或特殊驱动时再按 §8.4 停下说明。高模原件、`.blend` 与脚本存 `.game-arena/3d-src/<role>/`（可追溯、不进 `assets/`、不打包）。
 2. **云端高模**：`text_to_image` 生成定妆图/三视图作基准 → `image_to_model`（`image_asset_id` 用同一基准，`model_version` 可选 pro/rapid）→ `assets_pull` 拉回 `.glb`。云端默认 4K 贴图高模，仅作源素材，不得直接作运行时资产交付。
 3. **Blender 减面与贴图优化**：统一坐标轴/单位/缩放/朝向/轴心（Godot Y 轴向上、脚底或几何中心对齐、朝向与游戏视角一致并 apply transforms）；按预算减面（保轮廓与 UV）；贴图降采样（如 4K→2K/1K，按目标板内存预算）、压缩/烘焙 PBR；按需 LOD 与简化碰撞网格；保存 `.blend` 与脚本。
 4. **绑骨骼与蒙皮**：骨架命名规范、明确根骨骼、无多余空骨；权重与变形检查，比例/朝向/轴心与定妆一致，无脱节或异常拉伸。
@@ -234,7 +234,7 @@ description: 在本地 Godot 工程中开发真实机台街机游戏（A 线 And
 凡需用户录入/确认项，先给可执行建议（缺什么/怎么补），停下等确认后立即执行：
 1. **签名材料**：keystore 路径与 `ARENA_KEYSTORE_PATH`/`ARENA_KEYSTORE_ALIAS`/`ARENA_KEYSTORE_PASSWORD`；口令若现场生成须当场提醒抄入密码管理器并备份 keystore，禁止写进工程文件。
 2. **正式包名与版本号**：`package/unique_name` 未定或仍 `com.example.*` 先问用户定名；版本名/版本号同理确认，不用默认占位交付。
-3. **构建工具链**：缺 JDK/Android SDK 等先给补齐建议（版本/路径/命令），等确认后执行，不擅自下载安装。
+3. **构建工具链**：缺 JDK/Android SDK 等先给补齐建议（版本/路径/命令），等确认后执行，不擅自下载安装（3D 离线工具 Blender 等按 §3.3 由 agent 直接安装，不受此限）。
 4. **平台凭据**：`ARENA_API_KEY` 等由用户设置环境变量；agent 给建议（变量/作用域/命令模板），确认后可代设或用户自设，不写进工程/仓库。
 
 ### 8.5 分享与推广海报（`arena.share_web`）
