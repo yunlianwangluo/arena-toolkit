@@ -73,10 +73,10 @@ description: 在本地 Godot 工程中开发真实机台街机游戏（A 线 And
 - 3D 规格槽位增加：机位/视角（第一/第三人称/固定/俯视）、3D 控制与相机碰撞/跟随、PBR 材质风格、光照方案（实时/烘焙）、动画系统（`AnimationPlayer`/`AnimationTree`）、碰撞/物理层、场景比例与坐标系、预算表。
 - §5.3 效果图须包含 3D 机位/视角、白盒或灰模、光照/材质风格确认；§5.4 有头比对增加视角、光照、材质、阴影、穿模与比例检查。
 
-### 3.3 3D 资产与动画标准链路（云端高模 → 本地 Blender → 运行时 GLB）
-云端只出高模底稿；减面、贴图优化、绑骨骼蒙皮与动画在本地 Blender 完成；Blender 为离线生产工具，不进游戏运行时、不向工程引入插件/GDExtension。
+### 3.3 3D 资产与动画标准链路（云端模型 → 本地 Blender → 运行时 GLB）
+云端只出 3D 底稿（模型类型由用户选择，如高模/低模）；减面、贴图优化、绑骨骼蒙皮与动画在本地 Blender 完成；Blender 为离线生产工具，不进游戏运行时、不向工程引入插件/GDExtension。
 1. **本地环境自建**：进入 3D 资产链路时，由 agent 直接完成本机 Blender（含内置 Python）及必要辅助工具（解压/校验等）的下载安装与可用性验证，无需停下等待用户确认：优先官方稳定版 Blender 4.x，安装到用户级目录或本机工具缓存（如 `~/.cache/arena-tools/` 或 `%LOCALAPPDATA%\arena-tools\`），不进工程目录/仓库/导出包，不引入 GDExtension；须验证 `blender --background --python <脚本>` 批处理可运行，并把版本与安装路径记入规格备注；仅当需要管理员权限、付费授权或特殊驱动时再按 §8.4 停下说明。高模原件、`.blend` 与脚本存 `.game-arena/3d-src/<role>/`（可追溯、不进 `assets/`、不打包）。
-2. **云端高模**：`text_to_image` 生成定妆图/三视图作基准 → `image_to_model`（`image_asset_id` 用同一基准，`model_version` 可选 pro/rapid）→ `assets_pull` 拉回 `.glb`。云端默认 4K 贴图高模，仅作源素材，不得直接作运行时资产交付。
+2. **云端 3D 模型**：`text_to_image` 生成定妆图/三视图作基准 → 先调用 `arena.assets_models`（`capability=image_to_model`）获取当前可用模型类型（只含类型标签，如“高模”“高模极速版”“低模”，不含具体模型名；每个标签唯一对应一个平台模型）→ 可用类型 ≥2 时按 §5.2 用选择题一次一问让用户选择（高模：面数/贴图更精细，作为本地减面源素材；高模极速版：生成更快、成本更低；低模：直接输出低面数模型；其他类型按返回标签说明让用户判断），仅 1 种时向用户说明后使用，类型为空时由平台自动路由、无需询问 → 把选定的类型标签作为 `model_type` 传入 `arena.assets_generate`（不要传具体模型名/provider/model）→ `assets_pull` 拉回 `.glb`。高模默认 4K 贴图仅作源素材，不得直接作运行时资产交付；低模按输出面数/贴图质量核对预算后再决定是否继续本地 Blender 优化。
 3. **Blender 减面与贴图优化**：统一坐标轴/单位/缩放/朝向/轴心（Godot Y 轴向上、脚底或几何中心对齐、朝向与游戏视角一致并 apply transforms）；按预算减面（保轮廓与 UV）；贴图降采样（如 4K→2K/1K，按目标板内存预算）、压缩/烘焙 PBR；按需 LOD 与简化碰撞网格；保存 `.blend` 与脚本。
 4. **绑骨骼与蒙皮**：骨架命名规范、明确根骨骼、无多余空骨；权重与变形检查，比例/朝向/轴心与定妆一致，无脱节或异常拉伸。
 5. **动作 clips**：按玩法在 Blender 制作独立 Action/Animation clip（待机循环、移动、主要攻击/交互、受击、死亡/失败、胜利结算；主要敌人/Boss 至少待机/移动/攻击），清单与规格一致、命名与代码常量一致；循环无缝、攻击含起手→命中→收招且命中帧对齐判定；root motion 口径统一。
@@ -163,7 +163,7 @@ description: 在本地 Godot 工程中开发真实机台街机游戏（A 线 And
 通用强约束：
 - ⚠️ **云端只保留约 3 天**：生成/后处理完成立即 `arena.assets_pull` 拉回 `assets/` 并纳入本地 git；本地 `assets/` 是长期副本，云端只是中转/后处理通道。
 - **风格一致性与初衷锚定**：提示词三要素缺一不可——①风格（用户定义风格原文与关键特征，与 §5.0 基线/确认效果图提炼的风格锚点：色板、比例、轮廓、标志物、禁令，全程复用同一描述）②视角（与游戏视角/角色朝向/构图/投影一致）③场景特定要求（尺寸比例、透明底/纯色底、循环、动作帧数朝向、留白安全边距）；涉及角色/场景/道具时必须写明角色身份与世界观设定，不得生成与基线不符的题材/造型/元素；BGM 带风格与氛围词。批量生成前先出单张样张比对确认；变更风格/视角/设定先回 §5.0/§5.3 确认再批量生成。
-- 素材平台 9 项能力（`capability`）：`text_to_image`（prompt 必填；resolution 枚举如 1024:1024/1280:720/720:1280；num 1~4/style/seed 可选）；`image_to_image`（加 `content_image_asset_id`，带参考图分辨率仅 1:1/3:4/4:3）；`text_to_video`（prompt 必填；aspect_ratio 16:9/9:16/1:1/4:3/3:4/21:9；duration 0~10 秒）；`image_to_animation`（`image_asset_id` 必填；`reference_image_asset_ids` 可选，Kling v4 用 `@image_N` 引用；prompt ≤200 字；fps 1~60；duration 0~10 秒）；`animation_to_sprite`（`video_asset_id` 必填；fps/layout{rows,cols}/crop/transparent_color/frame_range 按需）；`image_to_model`（`image_asset_id` 必填；`model_version` pro/rapid 可选；产出 3D 高模底稿，按 §3.3 处理）；`image_cutout`（`image_asset_id` 必填；`transparent_color` 6 位 hex 必填；tolerance 0~1）；`text_to_music`（prompt 必填；`is_instrumental=true` 纯器乐，BGM 必须）；`text_to_speech`（text ≤5000 字；voice_id/speed 0.5~2.0 可选）。`arena.assets_generate` 提交后用 job 句柄轮询，不死等；生成物 `assets_pull` 拉回。`animation_to_sprite`、`image_cutout` 不扣 tokens，其余按实际用量扣（余额制），批量前先看余额。
+- 素材平台 9 项能力（`capability`）：`text_to_image`（prompt 必填；resolution 枚举如 1024:1024/1280:720/720:1280；num 1~4/style/seed 可选）；`image_to_image`（加 `content_image_asset_id`，带参考图分辨率仅 1:1/3:4/4:3）；`text_to_video`（prompt 必填；aspect_ratio 16:9/9:16/1:1/4:3/3:4/21:9；duration 0~10 秒）；`image_to_animation`（`image_asset_id` 必填；`reference_image_asset_ids` 可选，Kling v4 用 `@image_N` 引用；prompt ≤200 字；fps 1~60；duration 0~10 秒）；`animation_to_sprite`（`video_asset_id` 必填；fps/layout{rows,cols}/crop/transparent_color/frame_range 按需）；`image_to_model`（`image_asset_id` 必填；先经 `arena.assets_models` 获取可用模型类型并由用户选择，选定值通过 `model_type` 传入；`model_version` pro/rapid 可选；高模底稿按 §3.3 处理）；`image_cutout`（`image_asset_id` 必填；`transparent_color` 6 位 hex 必填；tolerance 0~1）；`text_to_music`（prompt 必填；`is_instrumental=true` 纯器乐，BGM 必须）；`text_to_speech`（text ≤5000 字；voice_id/speed 0.5~2.0 可选）。`arena.assets_generate` 提交后用 job 句柄轮询，不死等；生成物 `assets_pull` 拉回。`animation_to_sprite`、`image_cutout` 不扣 tokens，其余按实际用量扣（余额制），批量前先看余额。
 - **关键素材用户确认**：主角三视图/定妆图、场景风格样张、动作首段样张、过场分镜首版及首版视频、3D 首个减面绑定动画样张，批量生成前必须交用户确认（对齐 §5.0 基线与确认效果图），并按 §0.1 说明“样张仅用于确认风格/设定/动作方向，不是最终批量成品”；确认记录入 `.game-arena/confirmations.md`；批量生成完成后抽检并回执，不合格重生成；不得先批量后补确认。
 
 ### 6.1 视频与过场链路

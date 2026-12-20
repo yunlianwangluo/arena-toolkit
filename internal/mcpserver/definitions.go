@@ -60,11 +60,21 @@ func toolDefinitions() []map[string]any {
 			"inputSchema": obj(map[string]any{"project_id": projectID, "project_root": projectRoot}),
 		},
 		{
+			"name":        "arena.assets_models",
+			"description": "查询某能力当前可用的模型类型（只返回类型标签，如 3D 的高模/高模极速版/低模，不暴露具体模型名；每个标签唯一对应一个平台模型）。用户需要选择模型类型时：先调用本工具拿到可用类型，再用选择题让用户选；选定的 model_type 传入 arena.assets_generate。items 为空表示平台自动选择模型，无需询问；不要向用户展示或自行编造具体模型名。",
+			"inputSchema": obj(map[string]any{
+				"project_root": projectRoot,
+				"capability": map[string]any{"type": "string", "enum": []string{"text_to_image", "image_to_image", "text_to_video", "image_to_animation", "animation_to_sprite", "image_to_model", "image_cutout", "text_to_music", "text_to_speech"}},
+			}, "capability"),
+		},
+		{
 			"name":        "arena.assets_generate",
-			"description": "通道 A 云生成素材。资产平台共 9 项能力：text_to_image/image_to_image（生图）、text_to_video/image_to_animation（生视频）、animation_to_sprite（视频转 sprite，平台处理不扣 tokens）、image_to_model（3D 模型）、image_cutout（抠图，平台处理不扣 tokens）、text_to_music（BGM）、text_to_speech（语音）。⭐角色动作标准链路：角色图 --image_to_animation→ 动作视频 --animation_to_sprite→ sprite 序列，每个动作（待机/行走/攻击/受击）各走一遍，只生成静态图不算完成动作；特效同理（text_to_video→animation_to_sprite）。提示词须满足风格一致性三要素：用户定义风格、游戏视角、场景特定要求（见 SKILL §2）；后处理输入资产须先经 arena.assets_upload 上传拿到 asset_id。长任务：立即返回 job_id，用 arena.jobs_status 轮询。",
+			"description": "通道 A 云生成素材。资产平台共 9 项能力：text_to_image/image_to_image（生图）、text_to_video/image_to_animation（生视频）、animation_to_sprite（视频转 sprite，平台处理不扣 tokens）、image_to_model（3D 模型）、image_cutout（抠图，平台处理不扣 tokens）、text_to_music（BGM）、text_to_speech（语音）。存在多种可用模型类型时，先调用 arena.assets_models 获取类型并让用户选择，再把选定值作为 model_type 传入（不要传具体模型名/provider）。⭐角色动作标准链路：角色图 --image_to_animation→ 动作视频 --animation_to_sprite→ sprite 序列，每个动作（待机/行走/攻击/受击）各走一遍，只生成静态图不算完成动作；特效同理（text_to_video→animation_to_sprite）。提示词须满足风格一致性三要素：用户定义风格、游戏视角、场景特定要求（见 SKILL §2）；后处理输入资产须先经 arena.assets_upload 上传拿到 asset_id。长任务：立即返回 job_id，用 arena.jobs_status 轮询。",
 			"inputSchema": obj(map[string]any{
 				"project_id": projectID, "project_root": projectRoot, "capability": map[string]any{"type": "string", "enum": []string{"text_to_image", "image_to_image", "text_to_video", "image_to_animation", "animation_to_sprite", "image_to_model", "image_cutout", "text_to_music", "text_to_speech"}},
-				"input": map[string]any{"type": "object"}, "provider": str, "model": str,
+				"input": map[string]any{"type": "object"},
+				"model_type": map[string]any{"type": "string", "description": "用户从 arena.assets_models 返回的可用模型类型中选定的类型标签（如高模/低模）；与 provider/model 互斥，不传则平台按默认路由"},
+				"provider": str, "model": str,
 				"timeout_minutes": map[string]any{"type": "integer"},
 			}, "capability", "input"),
 		},

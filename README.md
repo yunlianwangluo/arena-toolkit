@@ -58,7 +58,7 @@ arena install --client claude-code   # 或 codex / cursor / trae
 
 完整工作流与工程规范见 `arena.init` 生成的 `SKILL.md` 与 `AGENTS.md`。
 
-## MCP 工具面（21 项）
+## MCP 工具面（22 项）
 
 ### 规则与规格
 
@@ -74,7 +74,8 @@ arena install --client claude-code   # 或 codex / cursor / trae
 
 | 工具 | 说明 |
 |---|---|
-| `arena.assets_generate` | 云端生成素材，9 项能力：`text_to_image`、`image_to_image`、`text_to_video`、`image_to_animation`、`animation_to_sprite`、`image_to_model`、`image_cutout`、`text_to_music`、`text_to_speech` |
+| `arena.assets_models` | 查询某能力当前可用的模型类型（只返回类型标签如高模/低模，不暴露具体模型名），供用户选择后通过 `model_type` 传参 |
+| `arena.assets_generate` | 云端生成素材，9 项能力：`text_to_image`、`image_to_image`、`text_to_video`、`image_to_animation`、`animation_to_sprite`、`image_to_model`、`image_cutout`、`text_to_music`、`text_to_speech`；存在多种模型类型时配合 `arena.assets_models` 与 `model_type` 使用 |
 | `arena.assets_status` | 查询生成任务状态（同 `arena.jobs_status`） |
 | `arena.assets_pull` | 拉取云端素材进 `assets/<role>/` 并刷新 `manifest.json`（云端仅保留 3 天，生成后立即拉取） |
 | `arena.assets_push` | 登记本地素材元数据与哈希（本体留本地），音效须带 license |

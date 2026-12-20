@@ -87,6 +87,7 @@ func NewServer(root string) (*Server, error) {
 		"arena.resources_derive": s.toolResourcesDerive,
 		"arena.resources_get":    s.toolResourcesGet,
 		"arena.resources_push":   s.toolResourcesPush,
+		"arena.assets_models":    s.toolAssetsModels,
 		"arena.assets_generate":  s.toolAssetsGenerate,
 		"arena.assets_status":    s.toolJobsStatus,
 		"arena.assets_pull":      s.toolAssetsPull,
@@ -825,6 +826,29 @@ func (s *Server) buildReceipt(ctx context.Context, root string, syncSvc *assetsy
 	return receipt, nil
 }
 
+// toolAssetsModels 返回某能力当前可用的模型类型（仅类型标签，不返回具体 provider/model）。
+func (s *Server) toolAssetsModels(args map[string]any) (any, error) {
+	capability := argString(args, "capability")
+	if capability == "" {
+		return nil, apierr.Invalid("capability is required")
+	}
+	options, err := s.Client.ListAssetModels(context.Background(), capability)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0)
+	seen := map[string]bool{}
+	for _, option := range options {
+		modelType := strings.TrimSpace(option.ModelType)
+		if modelType == "" || seen[modelType] {
+			continue
+		}
+		seen[modelType] = true
+		items = append(items, map[string]any{"model_type": modelType})
+	}
+	return map[string]any{"capability": capability, "items": items}, nil
+}
+
 func (s *Server) toolAssetsGenerate(args map[string]any) (any, error) {
 	root := s.rootFrom(args)
 	manager, err := s.jobsFor(root)
@@ -842,6 +866,9 @@ func (s *Server) toolAssetsGenerate(args map[string]any) (any, error) {
 	}
 	if v := argString(args, "model"); v != "" {
 		payload["model"] = v
+	}
+	if v := argString(args, "model_type"); v != "" {
+		payload["model_type"] = v
 	}
 	budgetMinutes := argInt(args, "timeout_minutes", 30)
 	if budgetMinutes <= 0 {

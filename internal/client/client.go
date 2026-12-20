@@ -242,6 +242,27 @@ type AssetTaskOutput struct {
 	SortOrder int    `json:"sort_order"`
 }
 
+// AssetModelOption 某能力下启用的生成模型选项；ModelType 为平台模型类型标签（如高模/低模）。
+type AssetModelOption struct {
+	Provider  string `json:"provider"`
+	Model     string `json:"model"`
+	ModelType string `json:"model_type,omitempty"`
+}
+
+// ListAssetModels 查询某能力下全部启用的模型选项。
+func (c *Client) ListAssetModels(ctx context.Context, capability string) ([]AssetModelOption, error) {
+	ctx, cancel := c.shortCtx(ctx)
+	defer cancel()
+	path := "/api/tasks/models?capability=" + url.QueryEscape(capability)
+	var out struct {
+		Items []AssetModelOption `json:"items"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
 // AssetTaskState 云生成任务状态视图（含输出资产引用与失败原因）。
 type AssetTaskState struct {
 	Status       string            `json:"status"`

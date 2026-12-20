@@ -33,6 +33,7 @@ type fakeCloud struct {
 	uploadSHA        string
 	uploadSize       int64
 	boundPosterAsset string
+	lastTaskPayload  map[string]any
 }
 
 func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
@@ -178,7 +179,24 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 	mux.HandleFunc("GET /files/bridge.aar", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("fake-aar"))
 	})
+	mux.HandleFunc("GET /api/tasks/models", authed(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("capability") != "image_to_model" {
+			write(w, http.StatusOK, map[string]any{"items": []any{}})
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"items": []any{
+			map[string]any{"provider": "tokenhub", "model": "hy-3d-3.6", "model_type": "高模"},
+			map[string]any{"provider": "tokenhub", "model": "hy-3d-3.6-flash", "model_type": "高模极速版"},
+			map[string]any{"provider": "tokenhub", "model": "hy-3d-polygen-image-3.0", "model_type": "低模"},
+		}})
+	}))
 	mux.HandleFunc("POST /api/tasks", authed(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			write(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
+			return
+		}
+		fc.lastTaskPayload = payload
 		write(w, http.StatusCreated, map[string]any{"id": "task1"})
 	}))
 	mux.HandleFunc("GET /api/tasks/task1", authed(func(w http.ResponseWriter, r *http.Request) {
@@ -473,6 +491,50 @@ func TestMCPAssetsFlow(t *testing.T) {
 	job := pollJob(t, srv, root, gen["job_id"].(string))
 	if job["state"] != "succeeded" || job["cloud_task_id"] != "task1" {
 		t.Fatalf("generate job unexpected: %v", job)
+	}
+}
+
+// TestMCPAssetsModelTypes agents 查询模型类型只暴露类型标签，并把用户选定的 model_type 透传创建任务。
+func TestMCPAssetsModelTypes(t *testing.T) {
+	srv, fc := newTestServerWithCloud(t, filepath.Join(t.TempDir(), "server-root"))
+	root := filepath.Join(t.TempDir(), "game")
+
+	models := callOK(t, srv, "arena.assets_models", map[string]any{"capability": "image_to_model"})
+	raw, err := json.Marshal(models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Items []struct {
+			ModelType string `json:"model_type"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Items) != 3 {
+		t.Fatalf("items = %s, want 3 unique model types", raw)
+	}
+	if strings.Contains(string(raw), "hy-3d") || strings.Contains(string(raw), "tokenhub") {
+		t.Fatalf("model list must not expose concrete model/provider names: %s", raw)
+	}
+	if parsed.Items[0].ModelType != "高模" || parsed.Items[1].ModelType != "高模极速版" || parsed.Items[2].ModelType != "低模" {
+		t.Fatalf("model types = %s, want 高模/高模极速版/低模", raw)
+	}
+
+	gen := callOK(t, srv, "arena.assets_generate", map[string]any{
+		"project_root": root, "capability": "image_to_model", "model_type": "高模极速版",
+		"input": map[string]any{"image_asset_id": "a1"},
+	})
+	job := pollJob(t, srv, root, gen["job_id"].(string))
+	if job["state"] != "succeeded" {
+		t.Fatalf("generate job unexpected: %v", job)
+	}
+	if fc.lastTaskPayload["model_type"] != "高模极速版" {
+		t.Fatalf("task payload = %v, want model_type 高模极速版", fc.lastTaskPayload)
+	}
+	if _, ok := fc.lastTaskPayload["provider"]; ok {
+		t.Fatalf("task payload must not include provider: %v", fc.lastTaskPayload)
 	}
 }
 
