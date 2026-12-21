@@ -26,10 +26,10 @@ type Options struct {
 	ProjectName    string
 	LocalSerial    bool
 	CloudTunnel    bool
-	Orientation    string // 屏幕方向硬参数：landscape/portrait（见 orientation 归一化）；空按横屏兜底
-	ProductType    string // 产品线硬参数：android_mcu/pure_mcu（见 touchscreen 归一化）；空按 android_mcu 兜底
-	Touchscreen    string // 触屏硬参数：touch/non_touch（见 touchscreen 归一化）；空按非触屏兜底
-	BackendEntry   string // 后台入口硬参数：5click/long_press_pin/physical_combo/mcu_button/menu_combo；空表示未指定
+	Orientation    string         // 屏幕方向硬参数：landscape/portrait（见 orientation 归一化）；空按横屏兜底
+	ProductType    string         // 产品线硬参数：android_mcu/pure_mcu（见 touchscreen 归一化）；空按 android_mcu 兜底
+	Touchscreen    string         // 触屏硬参数：touch/non_touch（见 touchscreen 归一化）；空按非触屏兜底
+	BackendEntry   string         // 后台入口硬参数：5click/long_press_pin/physical_combo/mcu_button/menu_combo；空表示未指定
 	Serial         map[string]any // 串口五项（缺省协议默认）
 	CloudTunnelCfg map[string]any
 }

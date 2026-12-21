@@ -102,3 +102,45 @@ func TestStatusErrorUnauthorizedHint(t *testing.T) {
 		t.Fatalf("hint missing apply guidance: %q", hint)
 	}
 }
+
+// 硬件项目登记与模型分享的请求体字段必须与 game-service 契约一致。
+func TestCreateHardwareProjectAndShareKindPayloads(t *testing.T) {
+	var projectPayload map[string]any
+	var sharePayload map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/game/projects", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&projectPayload)
+		_, _ = w.Write([]byte(`{"id":"p9"}`))
+	})
+	mux.HandleFunc("POST /api/game/projects/p9/shares", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&sharePayload)
+		_, _ = w.Write([]byte(`{"share_id":"s1","state":"PENDING","upload_url":"http://upload","upload_expires_at":"2030-01-01T00:00:00Z","expires_at":"2030-01-08T00:00:00Z"}`))
+	})
+	gw := httptest.NewServer(mux)
+	defer gw.Close()
+	c := &Client{BaseURL: gw.URL, APIKey: "ak_test", HTTP: gw.Client()}
+
+	projectID, err := c.CreateHardwareProject(context.Background(), "街机机台")
+	if err != nil || projectID != "p9" {
+		t.Fatalf("CreateHardwareProject = %q err=%v", projectID, err)
+	}
+	if projectPayload["project_type"] != "hardware" || projectPayload["name"] != "街机机台" {
+		t.Fatalf("hardware project payload = %v", projectPayload)
+	}
+
+	created, err := c.CreateShareKind(context.Background(), "p9", 2, "model", strings.Repeat("a", 64), 12345)
+	if err != nil || created.ShareID != "s1" {
+		t.Fatalf("CreateShareKind = %+v err=%v", created, err)
+	}
+	if sharePayload["kind"] != "model" || sharePayload["spec_version"] != float64(2) || sharePayload["zip_size"] != float64(12345) {
+		t.Fatalf("model share payload = %v", sharePayload)
+	}
+
+	sharePayload = nil
+	if _, err := c.CreateShare(context.Background(), "p9", 2, strings.Repeat("a", 64), 12345); err != nil {
+		t.Fatalf("CreateShare: %v", err)
+	}
+	if sharePayload["kind"] != "game_web" {
+		t.Fatalf("default share kind payload = %v", sharePayload)
+	}
+}

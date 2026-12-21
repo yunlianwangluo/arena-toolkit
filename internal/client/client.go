@@ -79,7 +79,20 @@ func (c *Client) CreateProject(ctx context.Context, name, godotVersion string) (
 	defer cancel()
 	var project ProjectRef
 	if err := c.doJSON(ctx, http.MethodPost, "/api/game/projects", map[string]any{
-		"name": name, "godot_version": godotVersion,
+		"name": name, "godot_version": godotVersion, "project_type": "game",
+	}, &project); err != nil {
+		return "", err
+	}
+	return project.ID, nil
+}
+
+// CreateHardwareProject 在云端登记硬件设计项目（分支 hardware），返回 project_id。
+func (c *Client) CreateHardwareProject(ctx context.Context, name string) (string, error) {
+	ctx, cancel := c.shortCtx(ctx)
+	defer cancel()
+	var project ProjectRef
+	if err := c.doJSON(ctx, http.MethodPost, "/api/game/projects", map[string]any{
+		"name": name, "project_type": "hardware",
 	}, &project); err != nil {
 		return "", err
 	}
@@ -314,13 +327,19 @@ type ShareCreated struct {
 	ExpiresAt       time.Time `json:"expires_at"`
 }
 
-// CreateShare 登记分享并取直传授权（预签名 PUT 地址，作用域 shares:create）。
+// CreateShare 登记游戏 Web 分享并取直传授权；缺省 kind=game_web。
 func (c *Client) CreateShare(ctx context.Context, projectID string, specVersion int, zipSHA256 string, zipSize int64) (ShareCreated, error) {
+	return c.CreateShareKind(ctx, projectID, specVersion, "game_web", zipSHA256, zipSize)
+}
+
+// CreateShareKind 登记指定类型的分享（game_web / model）并取直传授权。
+func (c *Client) CreateShareKind(ctx context.Context, projectID string, specVersion int, kind, zipSHA256 string, zipSize int64) (ShareCreated, error) {
 	ctx, cancel := c.shortCtx(ctx)
 	defer cancel()
 	var out ShareCreated
 	err := c.doJSON(ctx, http.MethodPost, "/api/game/projects/"+projectID+"/shares", map[string]any{
 		"spec_version": specVersion,
+		"kind":         kind,
 		"zip_sha256":   zipSHA256,
 		"zip_size":     zipSize,
 	}, &out)

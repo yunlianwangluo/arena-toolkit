@@ -30,8 +30,12 @@ type fakeCloud struct {
 	spec             map[string]any
 	items            []any
 	shareSHA         string
+	shareKind        string
+	shareSpecVersion int
+	lastProjectType  string
 	uploadSHA        string
 	uploadSize       int64
+	uploadBody       []byte
 	boundPosterAsset string
 	lastTaskPayload  map[string]any
 }
@@ -75,6 +79,12 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 		}
 	}
 	mux.HandleFunc("POST /api/game/projects", authed(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name        string `json:"name"`
+			ProjectType string `json:"project_type"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		fc.lastProjectType = req.ProjectType
 		write(w, http.StatusCreated, map[string]any{"id": "p1"})
 	}))
 	mux.HandleFunc("GET /api/game/projects/p1/spec", authed(func(w http.ResponseWriter, r *http.Request) {
@@ -116,11 +126,14 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 	mux.HandleFunc("POST /api/game/projects/p1/shares", authed(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			SpecVersion int    `json:"spec_version"`
+			Kind        string `json:"kind"`
 			ZipSHA256   string `json:"zip_sha256"`
 			ZipSize     int64  `json:"zip_size"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		fc.shareSHA = req.ZipSHA256
+		fc.shareKind = req.Kind
+		fc.shareSpecVersion = req.SpecVersion
 		write(w, http.StatusCreated, map[string]any{
 			"share_id": "share1", "state": "PENDING",
 			"upload_url":        "http://" + r.Host + "/shares/upload/share1?expires=1&token=x",
@@ -132,6 +145,7 @@ func newFakeCloud(t *testing.T) (*httptest.Server, *fakeCloud) {
 		body, _ := io.ReadAll(r.Body)
 		fc.uploadSize = int64(len(body))
 		fc.uploadSHA = canonical.HashFileBytes(body)
+		fc.uploadBody = body
 		w.WriteHeader(http.StatusCreated)
 	})
 	mux.HandleFunc("POST /api/game/projects/p1/shares/share1/confirm", authed(func(w http.ResponseWriter, r *http.Request) {
@@ -298,16 +312,7 @@ func testPosterBasePNG(t *testing.T) []byte {
 
 func newTestServer(t *testing.T, root string) *mcpserver.Server {
 	t.Helper()
-	cloud, _ := newFakeCloud(t)
-	server, err := mcpserver.NewServer(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fakeClient := &client.Client{BaseURL: cloud.URL, APIKey: "ak_test", HTTP: &http.Client{}}
-	server.Client = fakeClient
-	server.Sync.Client = fakeClient
-	server.AAR.Client = fakeClient
-	t.Setenv("ARENA_GODOT_BIN", testfake.Godot(t))
+	server, _ := newTestServerWithCloud(t, root)
 	return server
 }
 

@@ -58,12 +58,15 @@ arena install --client claude-code   # 或 codex / cursor / trae
 
 完整工作流与工程规范见 `arena.init` 生成的 `SKILL.md` 与 `AGENTS.md`。
 
-## MCP 工具面（22 项）
+## MCP 工具面（25 项）
 
 ### 规则与规格
 
 | 工具 | 说明 |
 |---|---|
+| `arena.route` | 加载 toolkit 后处理第一条需求时先调用：判断并主动向用户声明意图分支（`game_software` 游戏软件开发 / `arcade_hardware` 机台结构与硬件设计 / `mixed` / `unknown`），返回分支声明模板、对应 Skill 与禁止动作；未声明分支前不调用初始化或开始产出 |
+| `arena.hardware_init` | 硬件设计分支专用：云端登记 `hardware` 项目并写入硬件设计 `SKILL.md`、初始 `.game-arena/spec.json` 与同步状态；不走 Godot 脚手架 |
+| `arena.share_model` | 把本地 `.glb` 与离线 WebGL 查看页打成分享包，登记 `kind=model` 分享并返回网页查看链接 |
 | `arena.rules` | 拉取平台规则束并写入本地 24 小时缓存，离线可用 |
 | `arena.init` | 初始化本地 Godot 工程脚手架并登记云端项目，取 `project_id` |
 | `arena.spec_get` / `arena.spec_push` | 拉取 / 推送规格书（`.game-arena/spec.json`），哈希乐观并发 |
@@ -103,7 +106,7 @@ arena install --client claude-code   # 或 codex / cursor / trae
 arena mcp                      # 以 stdio 启动 MCP 服务
 arena check [project_root]     # 本地验收，轮询到终态；未全过时退出码非零
 arena build [project_root]     # 构建（可用 ARENA_CLI_TARGETS=windows,web 指定目标）
-arena rules | init | share | update [k=v ...]
+arena rules | init | hardware-init | share-model | share | update [k=v ...]
 arena install --client <claude-code|codex|cursor|trae> [--bin <arena-mcp 路径>]
 arena version
 ```

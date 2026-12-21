@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#11151c;color:#e8edf5;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+  #view{display:block;width:100vw;height:100vh;touch-action:none;cursor:grab}
+  #view:active{cursor:grabbing}
+  .top{position:fixed;left:16px;top:14px;right:16px;display:flex;justify-content:space-between;align-items:center;gap:16px;pointer-events:none}
+  .title{font-size:15px;font-weight:600;background:rgba(17,21,28,.72);padding:8px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.1);max-width:60vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tools{display:flex;gap:8px;align-items:center;pointer-events:auto;background:rgba(17,21,28,.72);padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.1);font-size:12px}
+  .tools button{background:#263247;color:#e8edf5;border:1px solid #3b4b68;border-radius:6px;padding:5px 9px;cursor:pointer}
+  .tools button:hover{background:#33425e}
+  .tools label{display:flex;align-items:center;gap:4px;cursor:pointer}
+  #status{position:fixed;left:16px;bottom:14px;background:rgba(17,21,28,.78);padding:7px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.1);font-size:12px;color:#b8c4d6;max-width:70vw}
+  #status.error{color:#ff9b9b;border-color:rgba(255,120,120,.45)}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="top">
+  <div class="title">__TITLE__</div>
+  <div class="tools">
+    <label><input id="auto" type="checkbox" checked>自动旋转</label>
+    <button id="reset" type="button">重置视角</button>
+  </div>
+</div>
+<div id="status">正在加载 3D 模型…</div>
+<script>
+(function () {
+  'use strict';
+
+  var canvas = document.getElementById('view');
+  var statusEl = document.getElementById('status');
+  var autoEl = document.getElementById('auto');
+  var resetEl = document.getElementById('reset');
+
+  function fail(message) {
+    statusEl.textContent = message;
+    statusEl.className = 'error';
+  }
+
+  var gl = canvas.getContext('webgl', { antialias: true }) || canvas.getContext('experimental-webgl');
+  if (!gl) {
+    fail('当前浏览器不支持 WebGL，无法查看 3D 模型。');
+    return;
+  }
+
+  function parseGLB(arrayBuffer) {
+    var dv = new DataView(arrayBuffer);
+    if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('不是有效的 GLB 文件');
+    if (dv.getUint32(4, true) !== 2) throw new Error('仅支持 glTF 2.0 GLB');
+    var offset = 12, json = null, bin = null;
+    while (offset + 8 <= dv.byteLength) {
+      var len = dv.getUint32(offset, true);
+      var type = dv.getUint32(offset + 4, true);
+      offset += 8;
+      if (type === 0x4E4F534A) {
+        json = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(arrayBuffer, offset, len)));
+      } else if (type === 0x004E4942) {
+        bin = new Uint8Array(arrayBuffer, offset, len);
+      }
+      offset += len;
+    }
+    if (!json || !bin) throw new Error('GLB 缺少 JSON 或二进制数据块');
+    return { json: json, bin: bin };
+  }
+
+  function readAccessor(json, bin, index) {
+    var acc = json.accessors[index];
+    var bv = json.bufferViews[acc.bufferView];
+    var comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type] || 1;
+    var sizes = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+    var componentSize = sizes[acc.componentType];
+    var stride = bv.byteStride || comps * componentSize;
+    var base = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    var out = new Float32Array(acc.count * comps);
+    for (var i = 0; i < acc.count; i++) {
+      for (var c = 0; c < comps; c++) {
+        var p = base + i * stride + c * componentSize;
+        var v = 0;
+        if (acc.componentType === 5126) v = dv.getFloat32(p, true);
+        else if (acc.componentType === 5125) v = dv.getUint32(p, true);
+        else if (acc.componentType === 5123) v = dv.getUint16(p, true);
+        else if (acc.componentType === 5121) v = dv.getUint8(p);
+        else if (acc.componentType === 5122) v = dv.getInt16(p, true);
+        else if (acc.componentType === 5120) v = dv.getInt8(p);
+        out[i * comps + c] = v;
+      }
+    }
+    return { data: out, comps: comps, count: acc.count, componentType: acc.componentType };
+  }
+
+  function identity() {
+    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  }
+
+  function multiply(a, b) {
+    var out = new Float32Array(16);
+    for (var col = 0; col < 4; col++) {
+      for (var row = 0; row < 4; row++) {
+        var sum = 0;
+        for (var k = 0; k < 4; k++) sum += a[k * 4 + row] * b[col * 4 + k];
+        out[col * 4 + row] = sum;
+      }
+    }
+    return out;
+  }
+
+  function nodeMatrix(node) {
+    if (node.matrix && node.matrix.length === 16) return new Float32Array(node.matrix);
+    var t = node.translation || [0, 0, 0];
+    var q = node.rotation || [0, 0, 0, 1];
+    var s = node.scale || [1, 1, 1];
+    var x = q[0], y = q[1], z = q[2], w = q[3];
+    var m = identity();
+    var x2 = x + x, y2 = y + y, z2 = z + z;
+    var xx = x * x2, xy = x * y2, xz = x * z2;
+    var yy = y * y2, yz = y * z2, zz = z * z2;
+    var wx = w * x2, wy = w * y2, wz = w * z2;
+    m[0] = (1 - (yy + zz)) * s[0]; m[1] = (xy + wz) * s[0]; m[2] = (xz - wy) * s[0];
+    m[4] = (xy - wz) * s[1]; m[5] = (1 - (xx + zz)) * s[1]; m[6] = (yz + wx) * s[1];
+    m[8] = (xz + wy) * s[2]; m[9] = (yz - wx) * s[2]; m[10] = (1 - (xx + yy)) * s[2];
+    m[12] = t[0]; m[13] = t[1]; m[14] = t[2];
+    return m;
+  }
+
+  function transformPoint(m, p, i) {
+    var x = p[i], y = p[i + 1], z = p[i + 2];
+    return [
+      m[0] * x + m[4] * y + m[8] * z + m[12],
+      m[1] * x + m[5] * y + m[9] * z + m[13],
+      m[2] * x + m[6] * y + m[10] * z + m[14]
+    ];
+  }
+
+  function buildGeometry(json, bin) {
+    var positions = [], normals = [], colors = [];
+    var min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    var meshCount = 0, triangleCount = 0;
+    var materials = json.materials || [];
+    var defaultColor = [0.72, 0.78, 0.86];
+
+    function pushTriangle(a, b, c, color) {
+      var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      var len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      var pts = [a, b, c];
+      for (var k = 0; k < 3; k++) {
+        var p = pts[k];
+        positions.push(p[0], p[1], p[2]);
+        normals.push(nx, ny, nz);
+        colors.push(color[0], color[1], color[2]);
+        if (p[0] < min[0]) min[0] = p[0]; if (p[1] < min[1]) min[1] = p[1]; if (p[2] < min[2]) min[2] = p[2];
+        if (p[0] > max[0]) max[0] = p[0]; if (p[1] > max[1]) max[1] = p[1]; if (p[2] > max[2]) max[2] = p[2];
+      }
+      triangleCount++;
+    }
+
+    function addPrimitive(prim, world) {
+      if (!prim.attributes || prim.attributes.POSITION === undefined) return;
+      var mode = prim.mode === undefined ? 4 : prim.mode;
+      if (mode !== 4) return;
+      var pos = readAccessor(json, bin, prim.attributes.POSITION);
+      var idx = null;
+      if (prim.indices !== undefined) idx = readAccessor(json, bin, prim.indices).data;
+      var color = defaultColor;
+      if (prim.material !== undefined && materials[prim.material]) {
+        var factor = materials[prim.material].pbrMetallicRoughness && materials[prim.material].pbrMetallicRoughness.baseColorFactor;
+        if (factor && factor.length >= 3) color = [factor[0], factor[1], factor[2]];
+      }
+      var count = idx ? idx.length : pos.count;
+      var cache = [];
+      function point(i) {
+        if (!cache[i]) cache[i] = transformPoint(world, pos.data, i * 3);
+        return cache[i];
+      }
+      for (var t = 0; t + 2 < count; t += 3) {
+        var i0 = idx ? idx[t] : t;
+        var i1 = idx ? idx[t + 1] : t + 1;
+        var i2 = idx ? idx[t + 2] : t + 2;
+        pushTriangle(point(i0), point(i1), point(i2), color);
+      }
+      meshCount++;
+    }
+
+    function visit(index, parent) {
+      var node = json.nodes[index];
+      if (!node) return;
+      var world = multiply(parent, nodeMatrix(node));
+      if (node.mesh !== undefined) {
+        var mesh = json.meshes[node.mesh];
+        if (mesh && mesh.primitives) {
+          for (var p = 0; p < mesh.primitives.length; p++) addPrimitive(mesh.primitives[p], world);
+        }
+      }
+      if (node.children) for (var c = 0; c < node.children.length; c++) visit(node.children[c], world);
+    }
+
+    var scenes = json.scenes || [];
+    var scene = scenes[json.scene === undefined ? 0 : json.scene] || scenes[0];
+    if (scene && scene.nodes) {
+      for (var n = 0; n < scene.nodes.length; n++) visit(scene.nodes[n], identity());
+    } else if (json.nodes) {
+      for (var i = 0; i < json.nodes.length; i++) if (json.nodes[i].mesh !== undefined) visit(i, identity());
+    }
+    if (positions.length === 0) throw new Error('模型中没有可显示的三角网格');
+    return {
+      positions: new Float32Array(positions),
+      normals: new Float32Array(normals),
+      colors: new Float32Array(colors),
+      min: min, max: max, meshCount: meshCount, triangleCount: triangleCount
+    };
+  }
+
+  function compile(source, type) {
+    var shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      throw new Error('着色器编译失败: ' + gl.getShaderInfoLog(shader));
+    }
+    return shader;
+  }
+
+  function subtract(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function normalize(v) {
+    var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  }
+  function perspective(fov, aspect, near, far) {
+    var f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+  }
+  function lookAt(eye, center, up) {
+    var z = normalize(subtract(eye, center));
+    var x = normalize(cross(up, z));
+    var y = cross(z, x);
+    return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+      -(x[0] * eye[0] + x[1] * eye[1] + x[2] * eye[2]),
+      -(y[0] * eye[0] + y[1] * eye[1] + y[2] * eye[2]),
+      -(z[0] * eye[0] + z[1] * eye[1] + z[2] * eye[2]), 1];
+  }
+
+  function render(geom) {
+    var center = [(geom.min[0] + geom.max[0]) / 2, (geom.min[1] + geom.max[1]) / 2, (geom.min[2] + geom.max[2]) / 2];
+    var dx = geom.max[0] - geom.min[0], dy = geom.max[1] - geom.min[1], dz = geom.max[2] - geom.min[2];
+    var radius = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) / 2, 0.001);
+    var camera = { yaw: 0.65, pitch: 0.42, dist: radius * 3.0, pan: [0, 0, 0] };
+
+    var vs = 'attribute vec3 aPos;attribute vec3 aNormal;attribute vec3 aColor;uniform mat4 uMVP;varying vec3 vNormal;varying vec3 vColor;void main(){gl_Position=uMVP*vec4(aPos,1.0);vNormal=aNormal;vColor=aColor;}';
+    var fs = 'precision mediump float;varying vec3 vNormal;varying vec3 vColor;void main(){vec3 n=normalize(vNormal);vec3 l=normalize(vec3(0.45,0.8,0.55));float d=max(dot(n,l),0.0);float rim=max(dot(n,normalize(vec3(-0.3,0.25,-0.9))),0.0)*0.18;vec3 c=vColor*(0.32+0.68*d+rim);gl_FragColor=vec4(c,1.0);}';
+    var program = gl.createProgram();
+    gl.attachShader(program, compile(vs, gl.VERTEX_SHADER));
+    gl.attachShader(program, compile(fs, gl.FRAGMENT_SHADER));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error('着色器链接失败');
+    gl.useProgram(program);
+
+    function buffer(data, location, size) {
+      var b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+    }
+    buffer(geom.positions, gl.getAttribLocation(program, 'aPos'), 3);
+    buffer(geom.normals, gl.getAttribLocation(program, 'aNormal'), 3);
+    buffer(geom.colors, gl.getAttribLocation(program, 'aColor'), 3);
+    var mvpLoc = gl.getUniformLocation(program, 'uMVP');
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(0.067, 0.082, 0.110, 1);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+
+    function resize() {
+      var ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(canvas.clientWidth * ratio);
+      canvas.height = Math.floor(canvas.clientHeight * ratio);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function draw() {
+      var cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+      var target = [center[0] + camera.pan[0], center[1] + camera.pan[1], center[2] + camera.pan[2]];
+      var eye = [
+        target[0] + camera.dist * cp * Math.sin(camera.yaw),
+        target[1] + camera.dist * sp,
+        target[2] + camera.dist * cp * Math.cos(camera.yaw)
+      ];
+      var proj = perspective(Math.PI / 4, canvas.width / Math.max(canvas.height, 1), radius * 0.01, radius * 40);
+      var view = lookAt(eye, target, [0, 1, 0]);
+      var mvp = multiply(proj, view);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.uniformMatrix4fv(mvpLoc, false, mvp);
+      gl.drawArrays(gl.TRIANGLES, 0, geom.positions.length / 3);
+    }
+
+    var drag = null;
+    canvas.addEventListener('pointerdown', function (e) {
+      canvas.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 2 };
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.pan) {
+        var scale = camera.dist * 0.0018;
+        camera.pan[0] -= dx * scale;
+        camera.pan[1] += dy * scale;
+      } else {
+        camera.yaw -= dx * 0.008;
+        camera.pitch = Math.max(-1.45, Math.min(1.45, camera.pitch + dy * 0.008));
+      }
+    });
+    canvas.addEventListener('pointerup', function () { drag = null; });
+    canvas.addEventListener('pointercancel', function () { drag = null; });
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    canvas.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var factor = Math.exp(e.deltaY * 0.0012);
+      camera.dist = Math.max(radius * 0.4, Math.min(radius * 30, camera.dist * factor));
+    }, { passive: false });
+    resetEl.addEventListener('click', function () {
+      camera.yaw = 0.65; camera.pitch = 0.42; camera.dist = radius * 3.0; camera.pan = [0, 0, 0];
+    });
+
+    var last = performance.now();
+    function loop(now) {
+      var dt = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      if (autoEl.checked && !drag) camera.yaw += dt * 0.35;
+      draw();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  }
+
+  fetch('model.glb')
+    .then(function (res) {
+      if (!res.ok) throw new Error('模型文件加载失败 (' + res.status + ')');
+      return res.arrayBuffer();
+    })
+    .then(function (buffer) {
+      var glb = parseGLB(buffer);
+      var geom = buildGeometry(glb.json, glb.bin);
+      render(geom);
+      statusEl.textContent = geom.meshCount + ' 个网格 · ' + geom.triangleCount + ' 个三角面 · 拖动旋转 / 滚轮缩放 / Shift+拖动平移';
+    })
+    .catch(function (err) {
+      console.error(err);
+      fail(err && err.message ? err.message : '模型加载失败');
+    });
+})();
+</script>
+</body>
+</html>

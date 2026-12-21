@@ -16,6 +16,30 @@ func toolDefinitions() []map[string]any {
 
 	return []map[string]any{
 		{
+			"name":        "arena.route",
+			"description": "加载 toolkit 后处理用户第一条需求时先调用：判断并主动告知用户当前意图分支（game_software=街机游戏软件开发；arcade_hardware=街机机台结构与硬件设计；mixed=两者同时；unknown=信息不足）。返回建议分支、命中信号、必须使用的分支声明模板、分支 Skill 与禁止动作；未声明分支前不得调用 arena.rules/arena.init 或开始产出。",
+			"inputSchema": obj(map[string]any{
+				"request": map[string]any{"type": "string", "description": "用户原始需求原文"},
+			}, "request"),
+		},
+		{
+			"name":        "arena.hardware_init",
+			"description": "硬件设计分支专用：云端登记 hardware 类型项目（不走 arena.init / Godot 脚手架），写入硬件设计 SKILL.md、初始 .game-arena/spec.json 与 sync-state。规格确认后用 arena.spec_push 同步，云端项目/规格/分享可复用同一登记面。",
+			"inputSchema": obj(map[string]any{
+				"project_root": projectRoot, "name": str, "project_id": str,
+			}),
+		},
+		{
+			"name":        "arena.share_model",
+			"description": "将本地构建好的 .glb 模型与离线 WebGL 查看页打成分享包，复用分享预签名直传链路，登记 kind=model；返回 share_url 供同事在网页内旋转/缩放查看模型（需已登记项目并同步已确认规格；仅分享 GLB，不上传原生 CAD）。",
+			"inputSchema": obj(map[string]any{
+				"project_root": projectRoot, "project_id": projectID,
+				"model_path":   map[string]any{"type": "string", "description": "本地 .glb 文件路径（相对工程根或绝对路径）"},
+				"title":        map[string]any{"type": "string", "description": "查看页标题，缺省取模型文件名"},
+				"spec_version": map[string]any{"type": "integer", "description": "缺省取 sync-state 当前规格版本"},
+			}, "model_path"),
+		},
+		{
 			"name":        "arena.rules",
 			"description": "拉取平台规则束（模板/槽位/范围/角色/验收派生）并写入本地 24 小时缓存。先拉规则再填规格。",
 			"inputSchema": obj(map[string]any{"refresh": map[string]any{"type": "boolean"}, "project_root": projectRoot}),
@@ -25,13 +49,13 @@ func toolDefinitions() []map[string]any {
 			"description": "初始化本地 Godot 工程脚手架（规范文件、骨架、导出预设、git），并登记云端项目取 project_id（离线时本地先行）。仅适用于 A线（Android+MCU）；B线（纯 MCU 复用 PCB）不走本工具。orientation/串口端口波特率/触屏三项为硬参数，须先与用户确认再传入（模板推断不替代确认）：orientation 落盘为 project.godot [display] 与 Android 方向锁，未传入回退横屏并告警；serial_port/serial_baud_rate 落盘为 scripts/serial_config.json，未传入按默认兜底并告警，不得当真机交付值；touchscreen=触屏时禁止 backend_entry=5click，未传入按非触屏兜底并告警。product_type=pure_mcu 直接拒绝并指引附录 A。",
 			"inputSchema": obj(map[string]any{
 				"project_id": projectID, "name": str, "template": str, "project_root": projectRoot,
-				"orientation": map[string]any{"type": "string", "enum": []string{"landscape", "portrait", "横屏", "竖屏"}, "description": "屏幕方向硬参数：横屏或竖屏，须先与用户确认"},
-				"product_type": map[string]any{"type": "string", "enum": []string{"android_mcu", "pure_mcu"}, "description": "产品线硬参数：A线 android_mcu 或 B线 pure_mcu；B线不走 arena.init，缺省 A线"},
-				"serial_port": map[string]any{"type": "string", "description": "串口端口硬参数：真实硬件端口（如 ttyS0/ttyUSB0），须先与用户确认；未传入按 ttyS0 兜底并告警"},
+				"orientation":      map[string]any{"type": "string", "enum": []string{"landscape", "portrait", "横屏", "竖屏"}, "description": "屏幕方向硬参数：横屏或竖屏，须先与用户确认"},
+				"product_type":     map[string]any{"type": "string", "enum": []string{"android_mcu", "pure_mcu"}, "description": "产品线硬参数：A线 android_mcu 或 B线 pure_mcu；B线不走 arena.init，缺省 A线"},
+				"serial_port":      map[string]any{"type": "string", "description": "串口端口硬参数：真实硬件端口（如 ttyS0/ttyUSB0），须先与用户确认；未传入按 ttyS0 兜底并告警"},
 				"serial_baud_rate": map[string]any{"type": "integer", "description": "串口波特率硬参数：真实硬件波特率（如 9600/57600/115200），须先与用户确认；未传入按 115200 兜底并告警"},
-				"touchscreen": map[string]any{"type": "string", "enum": []string{"touch", "non_touch", "触屏", "非触屏"}, "description": "触屏硬参数：touch 或 non_touch，须先与用户确认；触屏时禁止用连续点击5次入口"},
-				"backend_entry": map[string]any{"type": "string", "enum": []string{"5click", "long_press_pin", "physical_combo", "mcu_button", "menu_combo"}, "description": "后台入口硬参数：触屏时必填 5click 以外的项（长按+PIN/物理键组合/MCU按钮/菜单连击）"},
-				"local_serial": map[string]any{"type": "boolean"}, "cloud_tunnel": map[string]any{"type": "boolean"},
+				"touchscreen":      map[string]any{"type": "string", "enum": []string{"touch", "non_touch", "触屏", "非触屏"}, "description": "触屏硬参数：touch 或 non_touch，须先与用户确认；触屏时禁止用连续点击5次入口"},
+				"backend_entry":    map[string]any{"type": "string", "enum": []string{"5click", "long_press_pin", "physical_combo", "mcu_button", "menu_combo"}, "description": "后台入口硬参数：触屏时必填 5click 以外的项（长按+PIN/物理键组合/MCU按钮/菜单连击）"},
+				"local_serial":     map[string]any{"type": "boolean"}, "cloud_tunnel": map[string]any{"type": "boolean"},
 			}),
 		},
 		{
@@ -64,7 +88,7 @@ func toolDefinitions() []map[string]any {
 			"description": "查询某能力当前可用的模型类型（只返回类型标签，如 3D 的高模/高模极速版/低模，不暴露具体模型名；每个标签唯一对应一个平台模型）。用户需要选择模型类型时：先调用本工具拿到可用类型，再用选择题让用户选；选定的 model_type 传入 arena.assets_generate。items 为空表示平台自动选择模型，无需询问；不要向用户展示或自行编造具体模型名。",
 			"inputSchema": obj(map[string]any{
 				"project_root": projectRoot,
-				"capability": map[string]any{"type": "string", "enum": []string{"text_to_image", "image_to_image", "text_to_video", "image_to_animation", "animation_to_sprite", "image_to_model", "image_cutout", "text_to_music", "text_to_speech"}},
+				"capability":   map[string]any{"type": "string", "enum": []string{"text_to_image", "image_to_image", "text_to_video", "image_to_animation", "animation_to_sprite", "image_to_model", "image_cutout", "text_to_music", "text_to_speech"}},
 			}, "capability"),
 		},
 		{
@@ -72,9 +96,9 @@ func toolDefinitions() []map[string]any {
 			"description": "通道 A 云生成素材。资产平台共 9 项能力：text_to_image/image_to_image（生图）、text_to_video/image_to_animation（生视频）、animation_to_sprite（视频转 sprite，平台处理不扣 tokens）、image_to_model（3D 模型）、image_cutout（抠图，平台处理不扣 tokens）、text_to_music（BGM）、text_to_speech（语音）。存在多种可用模型类型时，先调用 arena.assets_models 获取类型并让用户选择，再把选定值作为 model_type 传入（不要传具体模型名/provider）。⭐角色动作标准链路：角色图 --image_to_animation→ 动作视频 --animation_to_sprite→ sprite 序列，每个动作（待机/行走/攻击/受击）各走一遍，只生成静态图不算完成动作；特效同理（text_to_video→animation_to_sprite）。提示词须满足风格一致性三要素：用户定义风格、游戏视角、场景特定要求（见 SKILL §2）；后处理输入资产须先经 arena.assets_upload 上传拿到 asset_id。长任务：立即返回 job_id，用 arena.jobs_status 轮询。",
 			"inputSchema": obj(map[string]any{
 				"project_id": projectID, "project_root": projectRoot, "capability": map[string]any{"type": "string", "enum": []string{"text_to_image", "image_to_image", "text_to_video", "image_to_animation", "animation_to_sprite", "image_to_model", "image_cutout", "text_to_music", "text_to_speech"}},
-				"input": map[string]any{"type": "object"},
+				"input":      map[string]any{"type": "object"},
 				"model_type": map[string]any{"type": "string", "description": "用户从 arena.assets_models 返回的可用模型类型中选定的类型标签（如高模/低模）；与 provider/model 互斥，不传则平台按默认路由"},
-				"provider": str, "model": str,
+				"provider":   str, "model": str,
 				"timeout_minutes": map[string]any{"type": "integer"},
 			}, "capability", "input"),
 		},

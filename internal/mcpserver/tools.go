@@ -80,6 +80,9 @@ func NewServer(root string) (*Server, error) {
 		previews:   map[string]*previewSession{},
 	}
 	s.tools = map[string]func(map[string]any) (any, error){
+		"arena.route":            s.toolRoute,
+		"arena.hardware_init":    s.toolHardwareInit,
+		"arena.share_model":      s.toolShareModel,
 		"arena.rules":            s.toolRules,
 		"arena.init":             s.toolInit,
 		"arena.spec_get":         s.toolSpecGet,
@@ -317,17 +320,17 @@ func (s *Server) toolInit(args map[string]any) (any, error) {
 		}
 	}
 	out := map[string]any{
-		"project_id":      projectID,
-		"project_root":    result.Root,
-		"files":           result.Files,
-		"git_initialized": result.GitInitialized,
-		"orientation":     result.Orientation,
-		"product_type":    result.ProductType,
-		"touchscreen":     result.Touchscreen,
-		"backend_entry":   result.BackendEntry,
-		"serial_port":     result.SerialPort,
+		"project_id":       projectID,
+		"project_root":     result.Root,
+		"files":            result.Files,
+		"git_initialized":  result.GitInitialized,
+		"orientation":      result.Orientation,
+		"product_type":     result.ProductType,
+		"touchscreen":      result.Touchscreen,
+		"backend_entry":    result.BackendEntry,
+		"serial_port":      result.SerialPort,
 		"serial_baud_rate": result.SerialBaudRate,
-		"environment":     result.Environment,
+		"environment":      result.Environment,
 	}
 	if len(result.Warnings) > 0 {
 		out["warnings"] = result.Warnings
@@ -545,6 +548,13 @@ func (s *Server) toolSpecPush(args map[string]any) (any, error) {
 }
 
 func writeConfigsFromSpec(root string, spec map[string]any) {
+	// 硬件分支规格不含游戏设备配置：非 Godot 工程或带硬件分支标记时不写 scripts/ 配置。
+	if _, err := os.Stat(filepath.Join(root, "project.godot")); err != nil {
+		return
+	}
+	if branch, _ := spec["branch"].(string); strings.TrimSpace(branch) == "arcade_hardware" {
+		return
+	}
 	hardware, _ := spec["hardware"].(map[string]any)
 	if hardware == nil {
 		return

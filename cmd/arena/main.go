@@ -22,6 +22,12 @@ func main() {
 	switch os.Args[1] {
 	case "mcp":
 		runMCP()
+	case "route":
+		runTool("arena.route", parseKVArgs(os.Args[2:]))
+	case "hardware-init":
+		runTool("arena.hardware_init", parseKVArgs(os.Args[2:]))
+	case "share-model":
+		runTool("arena.share_model", parseKVArgs(os.Args[2:]))
 	case "check":
 		runJobTool("arena.check", parseKVArgs(os.Args[2:]))
 	case "build":
@@ -49,7 +55,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: arena <mcp|check|build|rules|init|share|update|install --client <claude-code|codex|cursor|trae>|version>")
+	fmt.Fprintln(os.Stderr, "usage: arena <mcp|route|hardware-init|share-model|check|build|rules|init|share|update|install --client <claude-code|codex|cursor|trae>|version>")
 }
 
 func newServer() *mcpserver.Server {

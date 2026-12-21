@@ -112,6 +112,7 @@ func (s *Server) initializeResult(params json.RawMessage) map[string]any {
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 		"serverInfo":      map[string]any{"name": "arena-toolkit", "version": "0.1.0"},
+		"instructions":    branchRoutingInstructions,
 	}
 }
 
