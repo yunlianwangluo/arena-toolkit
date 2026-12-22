@@ -620,7 +620,7 @@ func TestMCPShareWebFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode local poster: %v", err)
 	}
-	if posterImg.Bounds().Dx() != 1080 || posterImg.Bounds().Dy() != 1440 {
+	if posterImg.Bounds().Dx() != 1080 || posterImg.Bounds().Dy() != 1920 {
 		t.Fatalf("poster size = %dx%d", posterImg.Bounds().Dx(), posterImg.Bounds().Dy())
 	}
 }

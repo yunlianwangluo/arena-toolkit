@@ -21,16 +21,22 @@ import (
 )
 
 const (
-	// Width/Height 成品海报固定 3:4 竖版尺寸，便于手机端保存与转发。
+	// Width/Height 成品海报固定 9:16 竖版手机全屏尺寸（与竖屏街机 720x1280 同比例），便于手机端保存与转发。
 	Width  = 1080
-	Height = 1440
+	Height = 1920
 	// bandTop 底部平台信息区起点，对应生成提示词预留的干净留白区域。
-	bandTop = 1120
+	bandTop = 1360
+	// logoTop/logoHeight/logoMarginX 顶部游戏 Logo 叠加区：居中、限高，避免压住中部画面主体。
+	logoTop     = 58
+	logoHeight  = 360
+	logoMarginX = 120
 )
 
-// Options 海报合成参数。BaseImage 为 image_to_image 生成的底图；ShareURL 编码进二维码。
+// Options 海报合成参数。BaseImage 为 image_to_image 生成的底图；LogoImage 为可选游戏 Logo（透明底 PNG）；
+// ShareURL 编码进二维码。
 type Options struct {
 	BaseImage []byte
+	LogoImage []byte
 	ShareURL  string
 	Host      string
 }
@@ -46,6 +52,10 @@ func Compose(opts Options) ([]byte, error) {
 	}
 	canvas := image.NewNRGBA(image.Rect(0, 0, Width, Height))
 	drawCover(canvas, base)
+	drawTopPanel(canvas)
+	if err := drawGameLogo(canvas, opts.LogoImage); err != nil {
+		return nil, err
+	}
 	drawBottomPanel(canvas)
 	if err := drawBrandInfo(canvas, opts.Host); err != nil {
 		return nil, err
@@ -78,9 +88,76 @@ func drawCover(dst *image.NRGBA, src image.Image) {
 	xdraw.Draw(dst, dst.Bounds(), scaled, srcRect.Min, xdraw.Src)
 }
 
+// drawTopPanel 在顶部预留区叠加暗色渐变，让浅色游戏 Logo 在任何底图上都清晰醒目。
+func drawTopPanel(dst *image.NRGBA) {
+	end := 480
+	for y := 0; y < end; y += 1 {
+		progress := float64(y) / float64(end)
+		alpha := 0.50 * (1.0 - progress)
+		blendRow(dst, y, color.NRGBA{R: 6, G: 8, B: 20, A: uint8(math.Round(alpha * 255))})
+	}
+}
+
+// drawGameLogo 把游戏 Logo 去透明留白后等比缩放、水平居中叠加到顶部预留区；未提供则跳过。
+func drawGameLogo(dst *image.NRGBA, logoBytes []byte) error {
+	if len(logoBytes) == 0 {
+		return nil
+	}
+	logo, _, err := image.Decode(bytes.NewReader(logoBytes))
+	if err != nil {
+		return fmt.Errorf("decode game logo: %w", err)
+	}
+	box := opaqueBounds(logo)
+	if box.Empty() {
+		return nil
+	}
+	width := int(math.Round(float64(box.Dx()) * float64(logoHeight) / float64(box.Dy())))
+	height := logoHeight
+	if width > Width-2*logoMarginX {
+		width = Width - 2*logoMarginX
+		height = int(math.Round(float64(box.Dy()) * float64(width) / float64(box.Dx())))
+	}
+	scaled := image.NewNRGBA(image.Rect(0, 0, width, height))
+	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), logo, box, xdraw.Src, nil)
+	drawImageAt(dst, scaled, (Width-width)/2, logoTop)
+	return nil
+}
+
+// opaqueBounds 计算 Logo 非透明像素包围盒，去掉透明底留白，保证视觉居中且尺寸贴合预留区。
+func opaqueBounds(src image.Image) image.Rectangle {
+	b := src.Bounds()
+	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, b.Min.X, b.Min.Y
+	found := false
+	for y := b.Min.Y; y < b.Max.Y; y += 1 {
+		for x := b.Min.X; x < b.Max.X; x += 1 {
+			_, _, _, a := src.At(x, y).RGBA()
+			if a <= 0x8000 {
+				continue
+			}
+			if x < minX {
+				minX = x
+			}
+			if y < minY {
+				minY = y
+			}
+			if x+1 > maxX {
+				maxX = x + 1
+			}
+			if y+1 > maxY {
+				maxY = y + 1
+			}
+			found = true
+		}
+	}
+	if !found {
+		return image.Rectangle{}
+	}
+	return image.Rect(minX, minY, maxX, maxY)
+}
+
 // drawBottomPanel 在预留留白区叠加暗色渐变，保证金字与二维码稳定可读。
 func drawBottomPanel(dst *image.NRGBA) {
-	start := 1040
+	start := bandTop
 	end := Height
 	for y := start; y < end; y += 1 {
 		progress := float64(y-start) / float64(end-start)
@@ -188,30 +265,30 @@ func drawBrandInfo(dst *image.NRGBA, host string) error {
 	if err != nil {
 		return err
 	}
-	iconScaled := scaleToHeight(icon, 92)
-	drawImageAt(dst, iconScaled, 64, 1172)
+	iconScaled := scaleToHeight(icon, 122)
+	drawImageAt(dst, iconScaled, 64, 1558)
 
 	name, err := decodeEmbedded(brandNamePNG)
 	if err != nil {
 		return err
 	}
-	drawImageAt(dst, scaleToHeight(name, 58), 174, 1164)
+	drawImageAt(dst, scaleToHeight(name, 78), 214, 1546)
 
 	english, err := decodeEmbedded(brandEnPNG)
 	if err != nil {
 		return err
 	}
-	drawImageAt(dst, scaleToHeight(english, 24), 178, 1226)
+	drawImageAt(dst, scaleToHeight(english, 32), 214, 1638)
 
 	tagline, err := decodeEmbedded(brandTaglinePNG)
 	if err != nil {
 		return err
 	}
-	drawImageAt(dst, scaleToHeight(tagline, 27), 176, 1268)
+	drawImageAt(dst, scaleToHeight(tagline, 36), 212, 1692)
 
 	hostText := strings.TrimSpace(host)
 	if hostText != "" {
-		if err := drawLatinText(dst, hostText, 178, 1312, 24, color.NRGBA{R: 207, G: 188, B: 255, A: 240}); err != nil {
+		if err := drawLatinText(dst, hostText, 214, 1752, 32, color.NRGBA{R: 207, G: 188, B: 255, A: 240}); err != nil {
 			return err
 		}
 	}
@@ -240,14 +317,14 @@ func drawLatinText(dst *image.NRGBA, text string, x, y int, size float64, c colo
 
 func drawQRCard(dst *image.NRGBA, shareURL string) error {
 	const (
-		cardX    = 784
-		cardY    = 1150
-		cardSize = 232
-		padding  = 9
+		cardX    = 708
+		cardY    = 1538
+		cardSize = 308
+		padding  = 12
 	)
 	accentColor := color.NRGBA{R: 126, G: 47, B: 240, A: 230}
-	drawRoundedRect(dst, cardX, cardY, cardSize, cardSize, 22, accentColor)
-	drawRoundedRect(dst, cardX+3, cardY+3, cardSize-6, cardSize-6, 19, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+	drawRoundedRect(dst, cardX, cardY, cardSize, cardSize, 26, accentColor)
+	drawRoundedRect(dst, cardX+3, cardY+3, cardSize-6, cardSize-6, 23, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
 
 	qrPNG, err := qrcode.Encode(shareURL, qrcode.Medium, 512)
 	if err != nil {
@@ -266,8 +343,8 @@ func drawQRCard(dst *image.NRGBA, shareURL string) error {
 	if err != nil {
 		return err
 	}
-	captionScaled := scaleToHeight(caption, 34)
-	drawImageAt(dst, captionScaled, cardX+(cardSize-captionScaled.Bounds().Dx())/2, 1392)
+	captionScaled := scaleToHeight(caption, 44)
+	drawImageAt(dst, captionScaled, cardX+(cardSize-captionScaled.Bounds().Dx())/2, cardY+cardSize+16)
 	return nil
 }
 

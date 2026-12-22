@@ -36,7 +36,8 @@ func (s *Server) generateSharePoster(ctx context.Context, root, projectID, share
 	if resErr != nil {
 		fmt.Fprintf(os.Stderr, "share poster: load local resources failed (project_id=%s): %v\n", projectID, resErr)
 	}
-	theme, ok := poster.SelectTheme(s.themeCandidates(root, syncSvc, resEnv))
+	candidates := s.themeCandidates(root, syncSvc, resEnv)
+	theme, ok := poster.SelectTheme(candidates)
 	if !ok {
 		return sharePosterResult{}, apierr.Unavailable("未找到可用的主题图（先在 assets/ 或 .game-arena/hardware/ 准备场景/效果图等图片素材）")
 	}
@@ -44,6 +45,7 @@ func (s *Server) generateSharePoster(ctx context.Context, root, projectID, share
 	if err != nil {
 		return sharePosterResult{}, err
 	}
+	// 平台图生图带参考图只支持 1:1/3:4/4:3，底图用 768:1024 竖版 3:4，合成时居中裁成 9:16 竖屏海报。
 	prompt := poster.BuildPosterPrompt(specEnv.Spec, theme)
 	payload := map[string]any{
 		"capability": "image_to_image",
@@ -69,8 +71,15 @@ func (s *Server) generateSharePoster(ctx context.Context, root, projectID, share
 	if err != nil {
 		return sharePosterResult{}, err
 	}
+	logoBytes, logoErr := s.resolveShareLogo(ctx, candidates)
+	if logoErr != nil {
+		// Logo 缺失/不可用只降级为无 Logo 海报，不阻断分享与二维码；显式记录原因便于排查。
+		fmt.Fprintf(os.Stderr, "share poster: load game logo failed (share_id=%s): %v\n", shareID, logoErr)
+		logoBytes = nil
+	}
 	posterBytes, err := poster.Compose(poster.Options{
 		BaseImage: baseImage,
+		LogoImage: logoBytes,
 		ShareURL:  shareURL,
 		Host:      gatewayHost(s.Client.BaseURL),
 	})
@@ -118,6 +127,40 @@ func (s *Server) attachSharePoster(ctx context.Context, root, projectID, shareID
 	}
 	out["poster_asset_id"] = posterRes.AssetID
 	out["poster_path"] = posterRes.LocalPath
+}
+
+// resolveShareLogo 找到游戏 Logo 素材并读取字节用于海报顶部叠加；未配置 Logo 时返回空（不阻断海报）。
+func (s *Server) resolveShareLogo(ctx context.Context, candidates []poster.ThemeCandidate) ([]byte, error) {
+	var logo poster.ThemeCandidate
+	found := false
+	for _, c := range candidates {
+		role := strings.ToLower(strings.TrimSpace(c.Role))
+		if role != "game_logo" && role != "logo" {
+			continue
+		}
+		if !found || (logo.LocalPath == "" && c.LocalPath != "") {
+			logo = c
+			found = true
+		}
+	}
+	if !found {
+		return nil, nil
+	}
+	if logo.LocalPath != "" {
+		data, err := os.ReadFile(logo.LocalPath)
+		if err != nil {
+			return nil, fmt.Errorf("read game logo %s: %w", logo.LocalPath, err)
+		}
+		return data, nil
+	}
+	if logo.AssetID == "" {
+		return nil, nil
+	}
+	url, err := s.Client.AssetDownloadURL(ctx, logo.AssetID)
+	if err != nil {
+		return nil, err
+	}
+	return s.Client.DownloadBytes(ctx, url)
 }
 
 // resolveThemeAssetID 优先从本地主题图重新上传获取新 asset_id，本地缺失时退回云端 asset_id。

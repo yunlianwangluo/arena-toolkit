@@ -119,7 +119,8 @@ func clampRunes(text string, limit int) string {
 	return string(runes[:limit])
 }
 
-// BuildPosterPrompt 构造 image_to_image 提示词：沿用主题图风格，并在底部预留二维码/平台信息区。
+// BuildPosterPrompt 构造 image_to_image 提示词：沿用主题图风格，强调视觉冲击力，
+// 并在顶部与底部分别预留游戏 Logo、二维码/平台信息区。
 func BuildPosterPrompt(spec map[string]any, theme ThemeCandidate) string {
 	subject := "游戏推广海报"
 	titleLabel := "游戏名"
@@ -132,8 +133,9 @@ func BuildPosterPrompt(spec map[string]any, theme ThemeCandidate) string {
 		styleLabel = "外观风格"
 	}
 	parts := []string{
-		"请以这张主题图为基础，创作一张竖版 3:4 的" + subject + "。",
-		"延续原图的美术风格、主体造型、场景与配色，构图饱满有吸引力，强化光影与质感，突出核心主题。",
+		"请以这张主题图为基础，创作一张竖版 9:16 手机全屏比例（720:1280 竖屏构图）的" + subject + "。",
+		"延续原图的美术风格、主体造型、场景与配色，但必须具有强烈的视觉冲击力，让看到海报的人眼前一亮：宏大震撼的透视与构图、戏剧性的主光束与体积光、鲜明的冷暖色彩对比、高速冲刺的动感与火花/尘埃/能量粒子特效、清晰突出的视觉焦点主体、电影级光影质感与丰富细节；拒绝平淡灰暗、构图松散、主体过小的画面。",
+		"主体与视觉焦点居中，左右两侧留给可裁切的环境延伸。",
 	}
 	if title := slotText(spec, "title"); title != "" {
 		parts = append(parts, titleLabel+"："+clampRunes(title, 40))
@@ -148,7 +150,7 @@ func BuildPosterPrompt(spec map[string]any, theme ThemeCandidate) string {
 		parts = append(parts, "主题元素："+clampRunes(description, 60))
 	}
 	parts = append(parts,
-		"画面下方约四分之一区域保持简洁干净（深色柔和渐变或纯色留白），不要放主体、不要放文字与二维码，用于后期叠加二维码和平台信息。",
+		"画面上方约 22% 与下方约 26% 区域保持简洁干净（深色柔和渐变、暗部虚化或纯色留白），不要放主体、文字与二维码，分别用于后期叠加游戏 Logo 与二维码/平台信息。",
 		"整张海报不要出现任何文字、数字、水印或二维码。",
 	)
 	return clampRunes(strings.Join(parts, ""), 1024)
