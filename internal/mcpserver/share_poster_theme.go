@@ -17,7 +17,10 @@ import (
 // themeImageExts 可作为游戏主题图上传的图片扩展名。
 var themeImageExts = map[string]bool{".png": true, ".jpg": true, ".jpeg": true}
 
-// themeCandidates 汇总本地 assets/ 图片素材与云端资源表信息，供挑选游戏主题图。
+// maxThemeImageBytes 限制主题图输入大小，避免误扫进超大渲染图拖慢上传与生成。
+const maxThemeImageBytes = 25 << 20
+
+// themeCandidates 汇总本地 assets/、.game-arena/hardware/ 图片素材与云端资源表信息，供挑选主题图。
 func (s *Server) themeCandidates(root string, syncSvc *assetsync.Service, resEnv assetsync.ResourcesEnvelope) []poster.ThemeCandidate {
 	byRole := map[string]map[string]any{}
 	for _, item := range resEnv.Items {
@@ -50,7 +53,7 @@ func (s *Server) themeCandidates(root string, syncSvc *assetsync.Service, resEnv
 		walkErr := filepath.WalkDir(filepath.Join(root, "assets"), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
-					fmt.Fprintf(os.Stderr, "arena.share_web poster: scan assets failed (path=%s): %v\n", p, err)
+					fmt.Fprintf(os.Stderr, "share poster: scan assets failed (path=%s): %v\n", p, err)
 				}
 				return nil
 			}
@@ -73,7 +76,7 @@ func (s *Server) themeCandidates(root string, syncSvc *assetsync.Service, resEnv
 			return nil
 		})
 		if walkErr != nil && !errors.Is(walkErr, fs.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "arena.share_web poster: scan assets failed: %v\n", walkErr)
+			fmt.Fprintf(os.Stderr, "share poster: scan assets failed: %v\n", walkErr)
 		}
 	}
 	// 本地缺失但云端仍有 asset_id 的图片资源也可作为主题图兜底。
@@ -105,7 +108,77 @@ func (s *Server) themeCandidates(root string, syncSvc *assetsync.Service, resEnv
 			AssetID:     assetID,
 		})
 	}
+	// 机台硬件项目没有游戏资源表，兜底扫描 .game-arena/hardware/ 下的概念/效果参考图。
+	candidates = append(candidates, hardwareImageCandidates(root)...)
 	return candidates
+}
+
+// hardwareImageCandidates 收集硬件设计工程的概念图/效果图/参考图，供模型分享海报挑选主题图。
+func hardwareImageCandidates(root string) []poster.ThemeCandidate {
+	base := filepath.Join(root, ".game-arena", "hardware")
+	info, err := os.Stat(base)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(os.Stderr, "share poster: stat hardware dir failed (path=%s): %v\n", base, err)
+		}
+		return nil
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	candidates := make([]poster.ThemeCandidate, 0, 4)
+	walkErr := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				fmt.Fprintf(os.Stderr, "share poster: scan hardware images failed (path=%s): %v\n", p, err)
+			}
+			return nil
+		}
+		if d.IsDir() || !themeImageExts[strings.ToLower(filepath.Ext(p))] {
+			return nil
+		}
+		stat, statErr := d.Info()
+		if statErr != nil {
+			fmt.Fprintf(os.Stderr, "share poster: stat hardware image failed (path=%s): %v\n", p, statErr)
+			return nil
+		}
+		if stat.Size() <= 0 || stat.Size() > maxThemeImageBytes {
+			return nil
+		}
+		rel, relErr := filepath.Rel(base, p)
+		if relErr != nil {
+			fmt.Fprintf(os.Stderr, "share poster: resolve hardware image path failed (path=%s): %v\n", p, relErr)
+			return nil
+		}
+		candidates = append(candidates, poster.ThemeCandidate{
+			Role:        hardwareImageRole(filepath.ToSlash(rel)),
+			Name:        filepath.Base(p),
+			Description: "机台硬件设计参考图",
+			LocalPath:   p,
+		})
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, fs.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "share poster: scan hardware images failed (path=%s): %v\n", base, walkErr)
+	}
+	return candidates
+}
+
+// hardwareImageRole 按硬件目录/文件名归类素材角色，供主题图打分优先选概念/效果图。
+func hardwareImageRole(rel string) string {
+	lower := strings.ToLower(rel)
+	switch {
+	case strings.Contains(lower, "concept") || strings.Contains(lower, "概念"):
+		return "concept_render"
+	case strings.Contains(lower, "effect") || strings.Contains(lower, "效果"):
+		return "effect_render"
+	case strings.Contains(lower, "review") || strings.Contains(lower, "compare"):
+		return "review_image"
+	case strings.Contains(lower, "ref"):
+		return "ref_render"
+	default:
+		return "hardware_render"
+	}
 }
 
 func safeProjectAsset(root, rel string) (string, bool) {

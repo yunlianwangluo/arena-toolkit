@@ -54,6 +54,26 @@ func TestBuildPosterPromptIncludesThemeAndReservedArea(t *testing.T) {
 	}
 }
 
+func TestBuildPosterPromptUsesHardwareWording(t *testing.T) {
+	spec := map[string]any{
+		"branch":                 "arcade_hardware",
+		"title":                  "街机机柜",
+		"goal":                   "双人街机结构",
+		"presentation.art_style": "工业设计",
+	}
+	prompt := BuildPosterPrompt(spec, ThemeCandidate{Description: "机台概念效果图"})
+	for _, want := range []string{
+		"街机机台/硬件设计推广海报",
+		"项目名：街机机柜",
+		"设计目标：双人街机结构",
+		"外观风格：工业设计",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("hardware prompt missing %q: %s", want, prompt)
+		}
+	}
+}
+
 func TestComposeProducesPosterWithQr(t *testing.T) {
 	base := image.NewNRGBA(image.Rect(0, 0, 768, 1024))
 	for y := 0; y < 1024; y += 1 {

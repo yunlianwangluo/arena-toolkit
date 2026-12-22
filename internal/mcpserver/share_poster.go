@@ -22,22 +22,23 @@ type sharePosterResult struct {
 	LocalPath string
 }
 
-// generateSharePoster 通过游戏主题图生成推广底图，合成二维码与街机工坊信息后保存到 OSS。
-// 图片生成使用当前 API Key 所属账号的积分（任务幂等键绑定 share_id，一次分享只计费一次）。
+// generateSharePoster 通过主题图生成推广底图，合成二维码与街机工坊信息后保存到 OSS。
+// 游戏 Web 与 3D 模型分享共用该流程；图片生成使用当前 API Key 所属账号的积分
+// （任务幂等键绑定 share_id，一次分享只计费一次）。
 func (s *Server) generateSharePoster(ctx context.Context, root, projectID, shareID, shareURL string) (sharePosterResult, error) {
 	syncSvc := s.syncFor(root)
 	specEnv, err := syncSvc.LoadSpec()
 	if err != nil {
 		// 本地规格缺失只影响提示词上下文，不阻断分享海报生成，显式记录原因便于排查。
-		fmt.Fprintf(os.Stderr, "arena.share_web poster: load local spec failed (project_id=%s): %v\n", projectID, err)
+		fmt.Fprintf(os.Stderr, "share poster: load local spec failed (project_id=%s): %v\n", projectID, err)
 	}
 	resEnv, resErr := syncSvc.LoadResources()
 	if resErr != nil {
-		fmt.Fprintf(os.Stderr, "arena.share_web poster: load local resources failed (project_id=%s): %v\n", projectID, resErr)
+		fmt.Fprintf(os.Stderr, "share poster: load local resources failed (project_id=%s): %v\n", projectID, resErr)
 	}
 	theme, ok := poster.SelectTheme(s.themeCandidates(root, syncSvc, resEnv))
 	if !ok {
-		return sharePosterResult{}, apierr.Unavailable("未找到可用的游戏主题图（先在 assets/ 准备场景/封面等图片素材）")
+		return sharePosterResult{}, apierr.Unavailable("未找到可用的主题图（先在 assets/ 或 .game-arena/hardware/ 准备场景/效果图等图片素材）")
 	}
 	themeAssetID, err := s.resolveThemeAssetID(ctx, projectID, theme)
 	if err != nil {
@@ -99,6 +100,24 @@ func (s *Server) generateSharePoster(ctx context.Context, root, projectID, share
 		return sharePosterResult{}, err
 	}
 	return sharePosterResult{AssetID: uploaded.ID, LocalPath: relPath}, nil
+}
+
+// attachSharePoster 为已生效分享生成并绑定推广海报，把结果字段写入工具输出。
+// 海报失败不阻断分享链接返回，显式带出 poster_error 并记录失败日志。
+func (s *Server) attachSharePoster(ctx context.Context, root, projectID, shareID, toolName, shareURL string, out map[string]any) {
+	shareURL = strings.TrimSpace(shareURL)
+	if shareURL == "" {
+		out["poster_error"] = "确认分享未返回 share_url，跳过推广海报生成"
+		return
+	}
+	posterRes, posterErr := s.generateSharePoster(ctx, root, projectID, shareID, shareURL)
+	if posterErr != nil {
+		fmt.Fprintf(os.Stderr, "%s poster skipped (share_id=%s): %v\n", toolName, shareID, posterErr)
+		out["poster_error"] = errPosterWarning(posterErr)
+		return
+	}
+	out["poster_asset_id"] = posterRes.AssetID
+	out["poster_path"] = posterRes.LocalPath
 }
 
 // resolveThemeAssetID 优先从本地主题图重新上传获取新 asset_id，本地缺失时退回云端 asset_id。

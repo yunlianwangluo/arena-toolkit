@@ -31,7 +31,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "arena.share_model",
-			"description": "将本地构建好的 .glb 模型与离线 WebGL 查看页打成分享包，复用分享预签名直传链路，登记 kind=model；返回 share_url 供同事在网页内旋转/缩放查看模型（需已登记项目并同步已确认规格；仅分享 GLB，不上传原生 CAD）。",
+			"description": "将本地构建好的 .glb 模型与离线 WebGL 查看页打成分享包，复用分享预签名直传链路，登记 kind=model；返回 share_url 供同事在网页内旋转/缩放查看模型（需已登记项目并同步已确认规格；仅分享 GLB，不上传原生 CAD）。随后用机台概念/效果图生成竖版推广海报（写入模型查看二维码与街机工坊信息），保存至 OSS 并绑定分享；图片生成消耗账号积分一次，后续控制台复用 poster_asset_id 不再计费（额外需 assets:generate 作用域）。海报失败时带出 poster_error 不阻断分享。",
 			"inputSchema": obj(map[string]any{
 				"project_root": projectRoot, "project_id": projectID,
 				"model_path":   map[string]any{"type": "string", "description": "本地 .glb 文件路径（相对工程根或绝对路径）"},

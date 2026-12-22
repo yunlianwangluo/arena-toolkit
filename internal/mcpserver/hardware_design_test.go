@@ -150,6 +150,14 @@ func TestShareModelPackagesViewerAndGLB(t *testing.T) {
 	if err := os.WriteFile(modelPath, glb, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// 机台效果图作为模型分享海报的主题图输入。
+	refsDir := filepath.Join(arenaDir, "hardware", "refs")
+	if err := os.MkdirAll(refsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refsDir, "concept_render.png"), testPosterBasePNG(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	out := callOK(t, srv, "arena.share_model", map[string]any{
 		"project_root": root,
@@ -158,6 +166,15 @@ func TestShareModelPackagesViewerAndGLB(t *testing.T) {
 	})
 	if out["kind"] != "model" || out["share_url"] == "" || out["share_id"] != "share1" {
 		t.Fatalf("share_model output unexpected: %v", out)
+	}
+	if out["poster_asset_id"] != "poster-asset-1" || fc.boundPosterAsset != "poster-asset-1" {
+		t.Fatalf("model poster not generated/bound: out=%v bound=%q", out, fc.boundPosterAsset)
+	}
+	if out["poster_error"] != nil {
+		t.Fatalf("unexpected poster_error: %v", out["poster_error"])
+	}
+	if posterPath, _ := out["poster_path"].(string); posterPath == "" {
+		t.Fatalf("missing poster_path: %v", out)
 	}
 	if fc.shareKind != "model" || fc.shareSpecVersion != 3 {
 		t.Fatalf("cloud share request kind=%q spec_version=%d", fc.shareKind, fc.shareSpecVersion)
@@ -196,6 +213,38 @@ func TestShareModelPackagesViewerAndGLB(t *testing.T) {
 	}
 	if !bytes.Equal(model, glb) {
 		t.Fatalf("packaged model.glb differs from source")
+	}
+}
+
+// 无主题图时海报失败不阻断模型分享链接，输出 poster_error 且不绑定海报。
+func TestShareModelPosterFailureDoesNotBlockShare(t *testing.T) {
+	srv, fc := newTestServerWithCloud(t, filepath.Join(t.TempDir(), "server-root"))
+	root := filepath.Join(t.TempDir(), "model-project")
+	arenaDir := filepath.Join(root, ".game-arena")
+	if err := os.MkdirAll(filepath.Join(arenaDir, "hardware"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(arenaDir, "sync-state.json"),
+		[]byte(`{"project_id":"p1","spec_version":3}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(arenaDir, "hardware", "model.glb"), validGLB(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := callOK(t, srv, "arena.share_model", map[string]any{
+		"project_root": root,
+		"model_path":   ".game-arena/hardware/model.glb",
+		"title":        "街机外壳",
+	})
+	if out["share_url"] == "" || out["share_id"] != "share1" {
+		t.Fatalf("share link should survive poster failure: %v", out)
+	}
+	if msg, _ := out["poster_error"].(string); msg == "" {
+		t.Fatalf("expected poster_error when no theme image: %v", out)
+	}
+	if fc.boundPosterAsset != "" {
+		t.Fatalf("no poster should be bound: %q", fc.boundPosterAsset)
 	}
 }
 

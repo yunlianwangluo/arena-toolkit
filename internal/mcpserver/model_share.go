@@ -85,7 +85,7 @@ func (s *Server) toolShareModel(args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	out := map[string]any{
 		"share_id":   created.ShareID,
 		"share_url":  view["share_url"],
 		"expires_at": view["expires_at"],
@@ -94,7 +94,12 @@ func (s *Server) toolShareModel(args map[string]any) (any, error) {
 		"model_path": filepath.ToSlash(modelPath),
 		"zip_sha256": sha,
 		"zip_size":   size,
-	}, nil
+	}
+	// 与 arena.share_web 同一套海报流程：Agent 侧用机台参考效果图生成推广海报并绑定分享，
+	// 失败不阻断查看链接返回，显式带出 poster_error。
+	shareURL, _ := view["share_url"].(string)
+	s.attachSharePoster(ctx, root, projectID, created.ShareID, "arena.share_model", shareURL, out)
+	return out, nil
 }
 
 func validateGLBHeader(path string) error {

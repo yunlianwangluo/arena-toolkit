@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -68,19 +67,8 @@ func (s *Server) toolShareWeb(args map[string]any) (any, error) {
 	}
 	// 海报在 Agent 侧用游戏主题图生成（消耗账号积分一次），合成二维码与街机工坊信息后
 	// 上传 OSS 并绑定到分享记录；失败不阻断试玩链接返回，但显式带出 poster_error。
-	shareURL, ok := view["share_url"].(string)
-	if !ok || shareURL == "" {
-		out["poster_error"] = "确认分享未返回 share_url，跳过推广海报生成"
-		return out, nil
-	}
-	posterRes, posterErr := s.generateSharePoster(ctx, root, projectID, created.ShareID, shareURL)
-	if posterErr != nil {
-		fmt.Fprintf(os.Stderr, "arena.share_web poster skipped (share_id=%s): %v\n", created.ShareID, posterErr)
-		out["poster_error"] = errPosterWarning(posterErr)
-		return out, nil
-	}
-	out["poster_asset_id"] = posterRes.AssetID
-	out["poster_path"] = posterRes.LocalPath
+	shareURL, _ := view["share_url"].(string)
+	s.attachSharePoster(ctx, root, projectID, created.ShareID, "arena.share_web", shareURL, out)
 	return out, nil
 }
 

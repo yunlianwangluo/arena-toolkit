@@ -48,11 +48,15 @@ func themeScore(c ThemeCandidate) int {
 	switch role {
 	case "scene_bg", "scene", "background", "bg", "key_visual", "cover":
 		score += 100
+	case "concept_render", "effect_render", "device_render", "hardware_render":
+		score += 95
 	case "game_logo", "logo":
 		score += 60
 	}
 	if strings.Contains(text, "主题") || strings.Contains(text, "封面") || strings.Contains(text, "主视觉") ||
-		strings.Contains(text, "key visual") || strings.Contains(text, "poster") || strings.Contains(text, "cover") {
+		strings.Contains(text, "key visual") || strings.Contains(text, "poster") || strings.Contains(text, "cover") ||
+		strings.Contains(text, "效果图") || strings.Contains(text, "概念图") || strings.Contains(text, "渲染图") ||
+		strings.Contains(text, "concept") || strings.Contains(text, "render") {
 		score += 70
 	}
 	if strings.Contains(role, "scene") || strings.Contains(role, "background") {
@@ -78,6 +82,9 @@ func themeScore(c ThemeCandidate) int {
 	if strings.Contains(role, "tile") || strings.Contains(role, "note") || strings.Contains(role, "lane") ||
 		strings.Contains(role, "target") {
 		score -= 35
+	}
+	if strings.Contains(role, "review") || strings.Contains(role, "compare") || strings.Contains(role, "screenshot") {
+		score -= 45
 	}
 	return score
 }
@@ -114,18 +121,28 @@ func clampRunes(text string, limit int) string {
 
 // BuildPosterPrompt 构造 image_to_image 提示词：沿用主题图风格，并在底部预留二维码/平台信息区。
 func BuildPosterPrompt(spec map[string]any, theme ThemeCandidate) string {
+	subject := "游戏推广海报"
+	titleLabel := "游戏名"
+	goalLabel := "玩法"
+	styleLabel := "美术风格"
+	if branch := strings.ToLower(slotText(spec, "branch")); strings.Contains(branch, "hardware") {
+		subject = "街机机台/硬件设计推广海报"
+		titleLabel = "项目名"
+		goalLabel = "设计目标"
+		styleLabel = "外观风格"
+	}
 	parts := []string{
-		"请以这张游戏主题图为基础，创作一张竖版 3:4 的游戏推广海报。",
-		"延续原图的美术风格、角色、场景与配色，构图饱满有吸引力，强化光影与动感，突出游戏主题。",
+		"请以这张主题图为基础，创作一张竖版 3:4 的" + subject + "。",
+		"延续原图的美术风格、主体造型、场景与配色，构图饱满有吸引力，强化光影与质感，突出核心主题。",
 	}
 	if title := slotText(spec, "title"); title != "" {
-		parts = append(parts, "游戏名："+clampRunes(title, 40))
+		parts = append(parts, titleLabel+"："+clampRunes(title, 40))
 	}
 	if goal := slotText(spec, "goal"); goal != "" {
-		parts = append(parts, "玩法："+clampRunes(goal, 120))
+		parts = append(parts, goalLabel+"："+clampRunes(goal, 120))
 	}
 	if style := slotText(spec, "presentation.art_style"); style != "" {
-		parts = append(parts, "美术风格："+clampRunes(style, 40))
+		parts = append(parts, styleLabel+"："+clampRunes(style, 40))
 	}
 	if description := strings.TrimSpace(theme.Description); description != "" {
 		parts = append(parts, "主题元素："+clampRunes(description, 60))

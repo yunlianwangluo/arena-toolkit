@@ -49,6 +49,7 @@ description: 街机机台结构与硬件设计流程（概念图/效果图→3D 
 
 - 分享只面向“本地构建好的模型给同事在网页内查看”，不需要把原生 CAD/工程图上传为云端资产，也不需要云端多视角参考包。
 - 导出 GLB（如 `.game-arena/build/model.glb`）后调用 `arena.share_model`（参数 `model_path`、可选 `title`/`spec_version`），返回 `share_url`、有效期与过期/吊销管理信息；链接可复制给同事在浏览器中旋转、缩放查看模型。
+- 调用前确保 `.game-arena/hardware/` 下已有概念图/效果图（`concept_render`/`effect_render` 等），工具会挑选主题图生成模型分享海报并绑定 `poster_asset_id`（需 `shares:create` + `assets:generate` 作用域，消耗账号积分一次；后续控制台分享按钮直接复用展示/保存不再计费）。`poster_error` 非空表示海报未生成，分享链接仍可用；用 `poster_path` 本地预览确认海报完整后再交付。
 - 分享前确认规格已 `spec_push` 同步且为最新确认版本；不要把 `.sldprt/.prt/.step` 等原生工程文件打包进公开分享，仅分享用于查看的 GLB 与内置 viewer。
 - 分享链接含访问令牌，只交付给同事，不写入工程文件或日志；仅在用户明确要求分享时调用。
 
