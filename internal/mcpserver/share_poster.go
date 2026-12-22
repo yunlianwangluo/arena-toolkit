@@ -55,7 +55,7 @@ func (s *Server) generateSharePoster(ctx context.Context, root, projectID, share
 			"resolution":             "768:1024",
 		},
 	}
-	taskID, err := s.Client.CreateAssetTaskWithKey(ctx, payload, "arena-share-poster-"+shareID)
+	taskID, err := s.Client.CreateAssetTaskWithKey(ctx, payload, sharePosterTaskKeyPrefix+shareID)
 	if err != nil {
 		return sharePosterResult{}, err
 	}
@@ -95,7 +95,7 @@ func (s *Server) generateSharePoster(ctx context.Context, root, projectID, share
 		return sharePosterResult{}, apierr.Wrap(err, apierr.CodeUnavailable, "保存推广海报失败")
 	}
 	uploaded, err := s.Client.UploadAsset(ctx, localPath, "推广海报-"+shareID, "image", "image/png", map[string]any{
-		"source":     "arena-toolkit share poster",
+		"source":     sharePosterUploadSource,
 		"project_id": projectID,
 		"share_id":   shareID,
 	})
@@ -167,7 +167,7 @@ func (s *Server) resolveShareLogo(ctx context.Context, candidates []poster.Theme
 func (s *Server) resolveThemeAssetID(ctx context.Context, projectID string, theme poster.ThemeCandidate) (string, error) {
 	if theme.LocalPath != "" {
 		uploaded, err := s.Client.UploadAsset(ctx, theme.LocalPath, theme.Name, "image", mime.TypeByExtension(strings.ToLower(filepath.Ext(theme.LocalPath))), map[string]any{
-			"source":     "arena-toolkit share poster theme",
+			"source":     sharePosterThemeSource,
 			"project_id": projectID,
 			"role":       theme.Role,
 		})
