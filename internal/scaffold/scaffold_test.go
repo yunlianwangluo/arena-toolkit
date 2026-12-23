@@ -34,6 +34,12 @@ func TestWriteScaffold(t *testing.T) {
 			t.Fatalf("missing scaffold file %s: %v", rel, err)
 		}
 	}
+	ignore, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
+	for _, want := range []string{".game-arena/ui-mockups/", ".game-arena/3d-src/", ".game-arena/screenshots/", ".game-arena/tmp/"} {
+		if !strings.Contains(string(ignore), want) {
+			t.Fatalf(".gitignore missing %s:\n%s", want, ignore)
+		}
+	}
 	project, _ := os.ReadFile(filepath.Join(root, "project.godot"))
 	if !strings.Contains(string(project), "GameArenaSerial=") || !strings.Contains(string(project), "GameArenaCloudTunnel=") {
 		t.Fatalf("autoload registrations missing:\n%s", project)

@@ -379,4 +379,4 @@ func projectGodot(opts Options) string {
 
 const mainScene = "[gd_scene load_steps=1 format=3 uid=\"uid://arena_main_scene\"]\n\n[node name=\"Main\" type=\"Node2D\"]\n"
 
-const gitignore = ".godot/\n.import/\nexports/\n.game-arena/build/\n.game-arena/jobs/\n"
+const gitignore = "# Godot 缓存与导入产物\n.godot/\n.import/\n\n# 构建与导出产物\nexports/\n.game-arena/build/\n.game-arena/jobs/\n\n# 本地过程文件（留本地，不进版本库）\n.game-arena/ui-mockups/\n.game-arena/3d-src/\n.game-arena/screenshots/\n.game-arena/tmp/\n\n# 临时、备份与日志文件\n*.log\n*.tmp\n*.bak-*\n"

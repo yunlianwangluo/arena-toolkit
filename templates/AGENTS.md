@@ -168,3 +168,15 @@
 - [ ] 玩法开发是否全程在有头模式下运行验证，且每轮实际画面与已确认效果图比对一致（留有截图与比对结论），未用无头模式盲开发？
 - [ ] 若为 Android 3D 游戏：是否已确认平台芯片为 RK3399 及以上、内存与存储达到 2GB+16GB 及以上，且用户明确接受全 3D 相对 2D 小动画游戏在开发周期与成本上的几何级增长后才进入计划与开发（否则不得推进，见 SKILL §3.1）？
 - [ ] 若为 3D 项目：模型类型是否经用户选择（`arena.assets_models` 返回类型，不用具体模型名），模型与动作是否按 SKILL §3.3 链路完成（云端模型 → 本地 Blender 减面/贴图优化/绑骨骼蒙皮/命名动画 clips → 导出优化 GLB 到 `assets/`），并逐段验收循环、命中帧与造型一致性，目标板面数/Draw Call/贴图显存/帧率达标，高模与 4K 贴图未打包？
+- [ ] 本轮提交是否只含应入库改动（无过程文件/临时产物/日志/密钥），未用 `git add -A`/`git add .` 夹带，未建分支或推远程（除用户同意），未改 `.gitignore` 平台条目？
+
+## 15. Git 仓库与本地文件排除
+
+- 工程根目录即本地 git 仓库（`arena.init` 已初始化）：不重建仓库、不修改 `user.name`/`user.email` 等 git 配置、不改写历史（禁止 `reset --hard`、对已提交检查点 `rebase`/`amend`、`push --force`）。
+- 提交只走检查点节奏：规格确认、素材确认、`arena.check` 通过、构建成功时由 `arena.*` 自动提交检查点；agent 不另起大快照、不跨轮攒提交，审查或 `arena.check` 未通过的改动不提交。每轮审查通过后可做一次功能提交。
+- 手动暂存只用明确路径（`git add <文件>`），禁止 `git add -A` / `git add .`；提交前先看 `git status`，只提交本轮应入库改动，严禁把密钥、口令、令牌写进文件/提交信息/提交历史。
+- 分支与远程：默认只用当前本地分支，不擅自新建/切换/重命名分支；确需分支、合并、变基或推远程，先征得用户同意（源码默认不出本机）。
+- `.gitignore` 是平台受管规则（`arena.init` 生成）：不删除、不注释、不反向覆盖其中条目；确需补充只追加本项目临时文件，且须经用户确认。
+- 应入库：用户代码（`scripts/`、`scenes/`）、交付素材（`assets/` 含 `manifest.json`，`assets_pull` 后即入库）、平台受管文件（`project.godot`、`AGENTS.md`、`SKILL.md`、`export_presets.cfg`、`*_config.json`）、可追溯记录（`.game-arena/spec.json`、`resources.json`、`platform-manifest.json`、`design-brief.md`、`confirmations.md`、`sync-state.json`）。
+- 不入库（已被 `.gitignore` 排除，不得绕过或强制添加）：Godot 缓存 `.godot/`、`.import/`；构建导出 `exports/`、`.game-arena/build/`、`.game-arena/jobs/`；本地过程文件 `.game-arena/ui-mockups/`（效果图确认稿）、`.game-arena/3d-src/`（高模/`.blend` 原件与脚本）、`.game-arena/screenshots/`（有头截图留证）、`.game-arena/tmp/`、`*.log`、`*.tmp`、`*.bak-*`。这些文件只留本地供追溯与验收，不进版本库、不进 `assets/`、不进导出包。
+- agent 临时脚本、草稿、调试输出、日志一律放 `.game-arena/tmp/`（已忽略）或系统临时目录，禁止落在工程根目录、`scripts/`、`scenes/`、`assets/`，用完清理。
