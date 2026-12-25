@@ -20,9 +20,9 @@ var intentBranches = []map[string]any{
 	{
 		"id":                "arcade_hardware",
 		"label":             "街机机台结构与硬件设计",
-		"scope":             "做机台/机柜结构、外观与硬件设计：概念图→设备效果图→3D 参考模型→UG/SolidWorks 初步结构→工程图/打样；不生成 Godot 游戏工程。",
+		"scope":             "做机台/机柜结构、外观与硬件设计：概念图→设备效果图→3D 参考模型→构型设计门禁→UG/SolidWorks 初步结构→工程图/打样；不生成 Godot 游戏工程。",
 		"recommended_skill": "arcade-hardware-design",
-		"first_action":      "告知用户属于硬件设计分支，确认 CAD 后端（SolidWorks 或 UG/NX）与目标产物；调用 arena.hardware_init 后读取写入的硬件 SKILL.md，按“概念→3D 参考→CAD→评审→工程图”推进，完成后可用 arena.share_model 分享网页模型查看链接。",
+		"first_action":      "告知用户属于硬件设计分支，确认 CAD 后端（SolidWorks 或 UG/NX）与目标产物；调用 arena.hardware_init 后读取写入的硬件 SKILL.md，按“概念→3D 参考→构型设计门禁→CAD→评审→工程图”推进，完成后可用 arena.share_model 分享网页模型查看链接。",
 		"cad_bridges": []map[string]any{
 			{"software": "SolidWorks", "repo": "https://github.com/wzyn20051216/solidworks-automation-skill", "role": "primary CAD adapter (Skill + MCP)"},
 			{"software": "UG/NX", "repo": "https://github.com/Cai-aa/CAD-Agent-Hub", "role": "primary CAD adapter (MCP/UG)"},
@@ -49,7 +49,7 @@ var intentBranches = []map[string]any{
 
 const branchRoutingInstructions = "你是 Game Arena Toolkit 的接入 Agent。加载工具后、处理用户第一条需求前，必须先判断并主动告知用户当前属于哪个分支（不要等用户追问）：" +
 	"game_software=街机游戏软件开发（A0/A1 Android+MCU 或 B 纯 MCU）；" +
-	"arcade_hardware=街机机台结构与硬件设计（概念图→效果图→3D 参考→UG/SolidWorks 建模→工程图/打样）；" +
+	"arcade_hardware=街机机台结构与硬件设计（概念图→效果图→3D 参考→构型设计门禁→UG/SolidWorks 建模→工程图/打样）；" +
 	"mixed=游戏软件与机台硬件同时交付；unknown=信息不足。" +
 	"先调用 arena.route 获取判定、声明模板与禁止动作，并在回复开头明确写出“我判断你当前属于 <分支>”。" +
 	"arcade_hardware 分支禁止调用 arena.init/arena.rules，也不使用游戏开发验收；mixed 先拆分边界；unknown 只问一次分支选择题。" +
