@@ -1,6 +1,6 @@
 # arena-toolkit
 
-GameArena 街机平台的本地开发工具包。它把「云端平台能力」与「本地 Godot 游戏工程开发 / 街机机台硬件设计」串成两条可交付流水线：软件分支走规则 → 规格 → 素材 → 编码 → 验收 → 构建 → 试玩，硬件分支走概念图/效果图 → 3D 参考 → 本地 CAD 建模 → 评审 → 工程图/打样 → Web 3D 分享。
+GameArena 街机平台的本地开发工具包。它把「云端平台能力」与「本地 Godot 游戏工程开发 / 街机机台硬件设计」串成两条可交付流水线：软件分支走规则 → 规格 → 素材 → 编码 → 验收 → 构建 → 试玩，硬件分支主线走概念图/效果图 → 3D 参考 → 本地 CAD 建模 → 评审 → 工程图/打样 → Web 3D 分享，机台装饰/印刷设计作为独立平行流程、获取必要设计前置条件后开展。
 
 交付物是**可实际销售、持续运营的商用街机产品**，不是 demo 或样机。
 
@@ -14,7 +14,7 @@ GameArena 街机平台的本地开发工具包。它把「云端平台能力」�
 | 需求与规格 | 拉取平台规则束（模板、槽位、范围约束、素材角色），规格书与云端双向同步（哈希乐观并发） |
 | 素材 | 9 项 AI 生成能力（生图/生视频/视频转 sprite/3D/抠图/BGM/语音）+ 本地素材登记 + 本地文件上传后处理 |
 | 工程骨架 | 一键生成 Godot 4.x 工程：规范文件、串口/云隧道骨架、导出预设、git 仓库 |
-| 硬件设计 | `arena.route` 分流硬件设计分支，`arena.hardware_init` 登记 `hardware` 项目并下发硬件设计流程 Skill（概念图/效果图 → 3D 参考 → 构型设计门禁 → 本地 UG/SolidWorks 建模 → 实时评审 → 工程图/打样 → Web 3D 分享），不生成 Godot 脚手架 |
+| 硬件设计 | `arena.route` 分流硬件设计分支，`arena.hardware_init` 登记 `hardware` 项目并下发硬件设计流程 Skill（概念图/效果图 → 3D 参考 → 构型设计门禁 → 本地 UG/SolidWorks 建模 → 实时评审 → 工程图/打样 → Web 3D 分享；机台装饰/印刷设计独立平行，按必要设计前置条件产出 LOGO、顶灯装饰画、外壳丝印画、控台美术图等），不生成 Godot 脚手架 |
 | 硬件接入 | 平台注入 `GameArenaSerial` / `GameArenaCloudTunnel` autoload，本地串口为机台必备通道（端口/波特率按真实硬件配置），虚拟下位机仅开发期无硬件联调用 |
 | 验收 | 本地机器验收（目录结构、串口初始化、素材清单、规格一致性等），JSON 输出可逐项定位 |
 | 构建 | 多目标导出：web / android / arcade / 本机 windows·macos·linux |
@@ -57,8 +57,8 @@ arena install --client claude-code   # 或 codex / cursor / trae
 
 在 MCP 客户端里处理第一条需求前先调用 `arena.route`，由它判断并主动向用户声明意图分支：
 
-- `game_software`（街机游戏软件开发）：按顺序调用 `arena.rules` → `arena.init` → 规格/资源同步 → 素材生成与拉取 → 编码 → `arena.check` → `arena.build` → `arena.preview`；完整工作流与工程规范见 `arena.init` 生成的 `SKILL.md` 与 `AGENTS.md`。
-- `arcade_hardware`（街机机台结构与硬件设计）：调用 `arena.hardware_init` 登记 `hardware` 项目，并写入**硬件设计流程 Skill**（`SKILL.md` 已存在时写入 `.game-arena/HARDWARE_SKILL.md`）与初始 `.game-arena/spec.json`；按该 Skill 推进概念图/效果图、3D 参考、构型设计门禁（`embodiment.json` + 包络回读证据）、本地 UG/SolidWorks 参数化建模（阶段 B–D 证据）、多角度评审、工程图/打样与 `arena.share_model` Web 3D 分享。**不要调用 `arena.rules` / `arena.init` / `arena.check` / `arena.build`**。
+- `game_software`（街机游戏软件开发）：先与用户明确并确认游戏内容基线（玩法/控制/数值/内容清单）与硬参数，再按顺序调用 `arena.rules` → `arena.init` → 规格/资源同步 → 素材生成与拉取 → 编码 → `arena.check` → `arena.build` → `arena.preview`；完整工作流与工程规范见 `arena.init` 生成的 `SKILL.md` 与 `AGENTS.md`。
+- `arcade_hardware`（街机机台结构与硬件设计）：调用 `arena.hardware_init` 登记 `hardware` 项目，并写入**硬件设计流程 Skill**（`SKILL.md` 已存在时写入 `.game-arena/HARDWARE_SKILL.md`）与初始 `.game-arena/spec.json`；按该 Skill 推进概念图/效果图、3D 参考、构型设计门禁（`embodiment.json` + 包络回读证据）、本地 UG/SolidWorks 参数化建模（阶段 B–D 证据）、多角度评审、工程图/打样与 `arena.share_model` Web 3D 分享；机台装饰/印刷设计（LOGO/顶灯装饰画/外壳丝印画/控台美术图/贴画/标识/铭牌/包装等，产出 `deco_regions.json`、刀模、设计稿、印刷文件与 BOM）独立于结构设计流程，获取必要设计前置条件后即可由设计师/agent 并行开展。**不要调用 `arena.rules` / `arena.init` / `arena.check` / `arena.build`**。
 - `mixed`：先拆分「游戏软件」与「机台硬件」两条交付边界，再分别进入对应 Skill；`unknown`：先向用户确认分支，不得猜测后直接产出。
 
 ## MCP 工具面（25 项）
@@ -68,7 +68,7 @@ arena install --client claude-code   # 或 codex / cursor / trae
 | 工具 | 说明 |
 |---|---|
 | `arena.route` | 加载 toolkit 后处理第一条需求时先调用：判断并主动向用户声明意图分支（`game_software` 游戏软件开发 / `arcade_hardware` 机台结构与硬件设计 / `mixed` / `unknown`），返回分支声明模板、对应 Skill 与禁止动作；未声明分支前不调用初始化或开始产出 |
-| `arena.hardware_init` | 硬件设计分支专用：云端登记 `hardware` 项目并写入硬件设计流程 Skill（`SKILL.md`，已存在则写 `.game-arena/HARDWARE_SKILL.md`）、初始 `.game-arena/spec.json` 与同步状态；不走 Godot 脚手架 |
+| `arena.hardware_init` | 硬件设计分支专用：云端登记 `hardware` 项目并写入硬件设计流程 Skill（`SKILL.md`，已存在则写 `.game-arena/HARDWARE_SKILL.md`，含机台装饰/印刷设计流程）、初始 `.game-arena/spec.json` 与同步状态；不走 Godot 脚手架 |
 | `arena.share_model` | 把本地 `.glb` 与离线 WebGL 查看页打成分享包，登记 `kind=model` 分享并返回网页查看链接；用机台概念/效果图生成推广海报并绑定分享（消耗账号积分一次，需 `assets:generate` 作用域） |
 
 ### 规则与规格

@@ -92,8 +92,9 @@ func (s *Server) toolHardwareInit(args map[string]any) (any, error) {
 		"skill_path":   skillRel,
 		"spec_path":    ".game-arena/spec.json",
 		"next_steps": []string{
-			"编辑 .game-arena/spec.json 确认硬件设计规格",
+			"编辑 .game-arena/spec.json 确认硬件设计规格（含装饰/印刷需求）",
 			"调用 arena.spec_push 同步已确认规格到云端",
+			"按硬件 SKILL §3 以必要设计前置条件（品牌/风格/区域基础信息）独立推进机台装饰设计（可与结构设计并行）",
 			"本地导出 GLB 后调用 arena.share_model 生成网页查看链接",
 		},
 	}

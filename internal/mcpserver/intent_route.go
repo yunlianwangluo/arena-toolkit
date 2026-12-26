@@ -12,17 +12,17 @@ var intentBranches = []map[string]any{
 	{
 		"id":                "game_software",
 		"label":             "街机游戏软件开发",
-		"scope":             "做街机游戏软件、玩法、Godot 工程、Android+MCU（A0/A1）或纯 MCU 复用 PCB（B 线）；不含机台结构与硬件建模。",
+		"scope":             "做街机游戏软件、玩法、控制、数值、Godot 工程、Android+MCU（A0/A1）或纯 MCU 复用 PCB（B 线）；不含机台结构与硬件建模。",
 		"recommended_skill": "game-arena-arcade",
-		"first_action":      "按游戏 SKILL 先确认产品线与硬参数（方向/串口/触屏/后台入口），再走 arena.rules → arena.init。",
-		"forbidden_now":     []string{"未声明分支前开始生成素材或编码", "未确认产品线和硬参数前调用 arena.init"},
+		"first_action":      "按游戏 SKILL 先确认产品线与硬参数（方向/串口/触屏/后台入口），并与用户明确确认游戏内容基线（玩法/控制/数值/内容清单），再走 arena.rules → arena.init。",
+		"forbidden_now":     []string{"未声明分支前开始生成素材或编码", "未确认产品线和硬参数前调用 arena.init", "未与用户确认玩法/控制/数值/内容清单前开始编码或批量素材"},
 	},
 	{
 		"id":                "arcade_hardware",
 		"label":             "街机机台结构与硬件设计",
-		"scope":             "做机台/机柜结构、外观与硬件设计：概念图→设备效果图→3D 参考模型→构型设计门禁→UG/SolidWorks 初步结构→工程图/打样；不生成 Godot 游戏工程。",
+		"scope":             "做机台/机柜结构、外观与硬件设计：概念图→设备效果图→3D 参考模型→构型设计门禁→UG/SolidWorks 初步结构→工程图/打样；机台装饰/印刷设计为独立平行流程，获取必要设计前置条件后开展（LOGO/顶灯装饰画/外壳丝印画/控台美术图/贴画/标识/铭牌/包装等）；不生成 Godot 游戏工程。",
 		"recommended_skill": "arcade-hardware-design",
-		"first_action":      "告知用户属于硬件设计分支，确认 CAD 后端（SolidWorks 或 UG/NX）与目标产物；调用 arena.hardware_init 后读取写入的硬件 SKILL.md，按“概念→3D 参考→构型设计门禁→CAD→评审→工程图”推进，完成后可用 arena.share_model 分享网页模型查看链接。",
+		"first_action":      "告知用户属于硬件设计分支，确认 CAD 后端（SolidWorks 或 UG/NX）与目标产物；调用 arena.hardware_init 后读取写入的硬件 SKILL.md，按“概念→3D 参考→构型设计门禁→CAD→评审→工程图”推进；机台装饰/印刷设计独立并行，获取必要设计前置条件后推进，完成后可用 arena.share_model 分享网页模型查看链接。",
 		"cad_bridges": []map[string]any{
 			{"software": "SolidWorks", "repo": "https://github.com/wzyn20051216/solidworks-automation-skill", "role": "primary CAD adapter (Skill + MCP)"},
 			{"software": "UG/NX", "repo": "https://github.com/Cai-aa/CAD-Agent-Hub", "role": "primary CAD adapter (MCP/UG)"},
@@ -48,8 +48,8 @@ var intentBranches = []map[string]any{
 }
 
 const branchRoutingInstructions = "你是 Game Arena Toolkit 的接入 Agent。加载工具后、处理用户第一条需求前，必须先判断并主动告知用户当前属于哪个分支（不要等用户追问）：" +
-	"game_software=街机游戏软件开发（A0/A1 Android+MCU 或 B 纯 MCU）；" +
-	"arcade_hardware=街机机台结构与硬件设计（概念图→效果图→3D 参考→构型设计门禁→UG/SolidWorks 建模→工程图/打样）；" +
+	"game_software=街机游戏软件开发（A0/A1 Android+MCU 或 B 纯 MCU；先与用户确认硬参数及玩法/控制/数值/内容清单基线）；" +
+	"arcade_hardware=街机机台结构与硬件设计（概念图→效果图→3D 参考→构型设计门禁→UG/SolidWorks 建模→工程图/打样；机台装饰/印刷设计独立并行：LOGO/顶灯装饰画/外壳丝印画/控台美术图等，获取必要前置条件后开展）；" +
 	"mixed=游戏软件与机台硬件同时交付；unknown=信息不足。" +
 	"先调用 arena.route 获取判定、声明模板与禁止动作，并在回复开头明确写出“我判断你当前属于 <分支>”。" +
 	"arcade_hardware 分支禁止调用 arena.init/arena.rules，也不使用游戏开发验收；mixed 先拆分边界；unknown 只问一次分支选择题。" +
@@ -65,6 +65,8 @@ func (s *Server) toolRoute(args map[string]any) (any, error) {
 		"机台结构", "机柜", "结构设计", "硬件设计", "钣金", "工程图", "工程图纸", "打样", "样机",
 		"外壳", "控制面板", "投币门", "亚克力", "木工", "cnc", "solidworks", "ug", "nx", "cad",
 		"拆件", "装配体", "bom", "概念图", "效果图", "工业设计", "建模", "数控", "激光切割", "折弯",
+		"机台装饰", "装饰设计", "装饰画", "丝印", "丝印画", "印刷设计", "印刷文件", "贴画", "贴纸",
+		"灯箱", "顶灯", "控台", "控台美术", "面板美术", "铭牌", "美工图", "uv打印", "水转印",
 	}
 	gameSignals := []string{
 		"游戏", "玩法", "关卡", "角色", "godot", "gdscript", "apk", "aar", "mcu", "串口协议",

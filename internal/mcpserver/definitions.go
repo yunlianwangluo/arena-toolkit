@@ -24,7 +24,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "arena.hardware_init",
-			"description": "硬件设计分支专用：云端登记 hardware 类型项目（不走 arena.init / Godot 脚手架），写入硬件设计 SKILL.md、初始 .game-arena/spec.json 与 sync-state。规格确认后用 arena.spec_push 同步，云端项目/规格/分享可复用同一登记面。",
+			"description": "硬件设计分支专用：云端登记 hardware 类型项目（不走 arena.init / Godot 脚手架），写入硬件设计 SKILL.md（含机台装饰/印刷设计流程）、初始 .game-arena/spec.json 与 sync-state。规格确认后用 arena.spec_push 同步，云端项目/规格/分享可复用同一登记面。",
 			"inputSchema": obj(map[string]any{
 				"project_root": projectRoot, "name": str, "project_id": str,
 			}),

@@ -34,6 +34,18 @@ func TestWriteScaffold(t *testing.T) {
 			t.Fatalf("missing scaffold file %s: %v", rel, err)
 		}
 	}
+	skill, _ := os.ReadFile(filepath.Join(root, "SKILL.md"))
+	for _, want := range []string{"需求与内容确认", "玩法规则", "操作控制", "数值口径", "内容清单"} {
+		if !strings.Contains(string(skill), want) {
+			t.Fatalf("SKILL.md missing game content confirmation gate %q", want)
+		}
+	}
+	agents, _ := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	for _, want := range []string{"玩法规则/操作控制", "数值口径", "而非仅确认硬参数"} {
+		if !strings.Contains(string(agents), want) {
+			t.Fatalf("AGENTS.md missing game content review checkpoint %q", want)
+		}
+	}
 	ignore, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
 	for _, want := range []string{".game-arena/ui-mockups/", ".game-arena/3d-src/", ".game-arena/screenshots/", ".game-arena/tmp/"} {
 		if !strings.Contains(string(ignore), want) {
