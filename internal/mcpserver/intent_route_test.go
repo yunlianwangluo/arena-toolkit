@@ -65,7 +65,9 @@ func TestRouteRequiresRequest(t *testing.T) {
 }
 
 func TestInitializeIncludesBranchInstructions(t *testing.T) {
-	if !strings.Contains(branchRoutingInstructions, "arena.route") || !strings.Contains(branchRoutingInstructions, "arcade_hardware") {
-		t.Fatalf("initialize instructions missing routing guidance: %q", branchRoutingInstructions)
+	for _, want := range []string{"arena.route", "arcade_hardware", "自然语言", "参数名"} {
+		if !strings.Contains(branchRoutingInstructions, want) {
+			t.Fatalf("initialize instructions missing routing guidance %q: %q", want, branchRoutingInstructions)
+		}
 	}
 }

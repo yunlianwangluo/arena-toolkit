@@ -35,7 +35,7 @@ func TestWriteScaffold(t *testing.T) {
 		}
 	}
 	skill, _ := os.ReadFile(filepath.Join(root, "SKILL.md"))
-	for _, want := range []string{"需求与内容确认", "玩法规则", "操作控制", "数值口径", "内容清单"} {
+	for _, want := range []string{"需求与内容确认", "玩法规则", "操作控制", "数值口径", "内容清单", "与用户沟通口径", "禁止把内部参数名"} {
 		if !strings.Contains(string(skill), want) {
 			t.Fatalf("SKILL.md missing game content confirmation gate %q", want)
 		}

@@ -53,7 +53,8 @@ const branchRoutingInstructions = "你是 Game Arena Toolkit 的接入 Agent。�
 	"mixed=游戏软件与机台硬件同时交付；unknown=信息不足。" +
 	"先调用 arena.route 获取判定、声明模板与禁止动作，并在回复开头明确写出“我判断你当前属于 <分支>”。" +
 	"arcade_hardware 分支禁止调用 arena.init/arena.rules，也不使用游戏开发验收；mixed 先拆分边界；unknown 只问一次分支选择题。" +
-	"未声明分支前不得开始产出或调用初始化工具。"
+	"未声明分支前不得开始产出或调用初始化工具。" +
+	"向用户提问、发起确认或触发门禁/硬拦截时，必须用自然语言说明信息含义、用途、可选项/示例与缺失后果，禁止只显示内部参数名、字段名或 JSON 键；门禁回复要说清卡在哪一步、需要用户提供什么、补齐后如何继续。"
 
 // toolRoute 根据用户原始诉求给出分支建议；它不是写操作，调用方仍须向用户确认分支。
 func (s *Server) toolRoute(args map[string]any) (any, error) {

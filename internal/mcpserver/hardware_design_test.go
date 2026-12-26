@@ -39,7 +39,7 @@ func TestHardwareInitCreatesHardwareProjectAndFiles(t *testing.T) {
 	if !strings.Contains(string(skill), "街机机台结构与硬件设计") || !strings.Contains(string(skill), "arena.hardware_init") {
 		t.Fatalf("hardware SKILL.md content unexpected: %s", skill)
 	}
-	for _, keyword := range []string{"机台装饰设计", "顶灯装饰画", "丝印", "控台美术图", "deco_regions.json", "style_direction", "可选风格依据", "仅有产品名称", "美术字", "平行工作流", "必要设计前置条件"} {
+	for _, keyword := range []string{"机台装饰设计", "顶灯装饰画", "丝印", "控台美术图", "deco_regions.json", "style_direction", "可选风格依据", "仅有产品名称", "美术字", "平行工作流", "必要设计前置条件", "与用户沟通口径", "内部参数名"} {
 		if !strings.Contains(string(skill), keyword) {
 			t.Fatalf("hardware SKILL.md missing decoration design content %q", keyword)
 		}
